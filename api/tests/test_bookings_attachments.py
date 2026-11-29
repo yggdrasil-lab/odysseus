@@ -362,3 +362,75 @@ def test_attachment_image_exif_webp_normalization_and_limits(client: TestClient)
         files={"file": ("valid.pdf", _build_minimal_pdf("ODYS11"), "application/pdf")},
     )
     assert cross_trip.status_code == 422
+
+
+def test_bookings_sorted_chronologically_in_list_and_workspace(client: TestClient) -> None:
+    """Verify bookings sort by earliest segment departure_utc with segment-less bookings last."""
+    trip = _create_trip(client)
+    trip_id = trip["id"]
+
+    unscheduled = client.post(
+        f"/trips/{trip_id}/bookings",
+        json={
+            "booking_type": "insurance",
+            "status": "confirmed",
+            "title": "Horizon Travel Policy",
+        },
+    )
+    assert unscheduled.status_code == 201, unscheduled.text
+
+    later_flight = client.post(
+        f"/trips/{trip_id}/bookings",
+        json={
+            "booking_type": "flight",
+            "status": "confirmed",
+            "title": "Skyline Air SA200",
+            "segments": [
+                {
+                    "segment_order": 0,
+                    "origin_label": "Harbor Airport",
+                    "destination_label": "Island Airport",
+                    "departure_local": "2026-12-08T10:00:00",
+                    "departure_tz": "Pacific/Auckland",
+                    "arrival_local": "2026-12-08T14:00:00",
+                    "arrival_tz": "Asia/Tokyo",
+                }
+            ],
+        },
+    )
+    assert later_flight.status_code == 201, later_flight.text
+
+    earlier_lodging = client.post(
+        f"/trips/{trip_id}/bookings",
+        json={
+            "booking_type": "lodging",
+            "status": "confirmed",
+            "title": "Harbor View Hotel",
+            "segments": [
+                {
+                    "segment_order": 0,
+                    "origin_label": "Harbor View Hotel Check-in",
+                    "destination_label": "Harbor View Hotel Check-out",
+                    "departure_local": "2026-12-05T15:00:00",
+                    "departure_tz": "Asia/Tokyo",
+                    "arrival_local": "2026-12-07T11:00:00",
+                    "arrival_tz": "Asia/Tokyo",
+                }
+            ],
+        },
+    )
+    assert earlier_lodging.status_code == 201, earlier_lodging.text
+
+    expected_ids = [
+        earlier_lodging.json()["id"],
+        later_flight.json()["id"],
+        unscheduled.json()["id"],
+    ]
+
+    listed = client.get(f"/trips/{trip_id}/bookings")
+    assert listed.status_code == 200, listed.text
+    assert [row["id"] for row in listed.json()] == expected_ids
+
+    workspace = client.get(f"/trips/{trip_id}/workspace")
+    assert workspace.status_code == 200, workspace.text
+    assert [row["id"] for row in workspace.json()["bookings"]] == expected_ids

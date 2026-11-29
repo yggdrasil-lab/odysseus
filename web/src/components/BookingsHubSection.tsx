@@ -25,7 +25,7 @@ import type {
 type DisplayBooking = Booking | SharedBooking
 type DisplayAttachment = Attachment | SharedAttachment
 import { formatBytesCompact } from '../utils/maps'
-import { extractLocalDate, formatSegmentWallClock } from '../utils/time'
+import { extractLocalDate, formatSegmentWallClock, sortBookingsChronologically } from '../utils/time'
 import { SourceEmailDisclosure } from './SourceEmailDisclosure'
 
 const MAX_UPLOAD_BYTES = 15 * 1024 * 1024
@@ -328,24 +328,44 @@ const BookingsFilterToolbar: React.FC<{
   </div>
 )
 
+function filterAndSortBookings(
+  bookings: readonly DisplayBooking[],
+  typeFilter: 'all' | BookingType,
+  statusFilter: 'all' | BookingStatus,
+): DisplayBooking[] {
+  return sortBookingsChronologically(
+    bookings.filter(
+      (b) =>
+        (typeFilter === 'all' || b.booking_type === typeFilter) &&
+        (statusFilter === 'all' || b.status === statusFilter),
+    ),
+  )
+}
+
+function groupAttachmentsByBooking(
+  attachments: readonly DisplayAttachment[],
+): Map<string, DisplayAttachment[]> {
+  const map = new Map<string, DisplayAttachment[]>()
+  for (const att of attachments) {
+    const key = att.booking_id ?? '__trip__'
+    map.set(key, [...(map.get(key) ?? []), att])
+  }
+  return map
+}
+
 export const BookingsHubSection: React.FC<BookingsHubSectionProps> = (props) => {
   const companionMode = Boolean(props.companionMode)
   const [typeFilter, setTypeFilter] = useState<'all' | BookingType>('all')
   const [statusFilter, setStatusFilter] = useState<'all' | BookingStatus>('all')
 
   const filteredBookings = useMemo(
-    () => props.bookings.filter((b) => (typeFilter === 'all' || b.booking_type === typeFilter) && (statusFilter === 'all' || b.status === statusFilter)),
+    () => filterAndSortBookings(props.bookings, typeFilter, statusFilter),
     [props.bookings, statusFilter, typeFilter],
   )
-
-  const attachmentsByBooking = useMemo(() => {
-    const map = new Map<string, DisplayAttachment[]>()
-    for (const att of props.attachments) {
-      const key = att.booking_id ?? '__trip__'
-      map.set(key, [...(map.get(key) ?? []), att])
-    }
-    return map
-  }, [props.attachments])
+  const attachmentsByBooking = useMemo(
+    () => groupAttachmentsByBooking(props.attachments),
+    [props.attachments],
+  )
 
   const unattachedFiles = attachmentsByBooking.get('__trip__') ?? []
 

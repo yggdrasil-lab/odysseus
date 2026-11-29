@@ -1,12 +1,29 @@
 """Pure domain logic for travel bookings and cross-timezone flight/transit segments."""
 
-from datetime import date, datetime
+from collections.abc import Sequence
+from datetime import date, datetime, timezone
+from typing import Protocol, TypeVar
 
 from app.domain.errors import DomainValidationError
 from app.domain.timezones import compute_item_utc_bounds
 
 BOOKING_TYPES = frozenset({"flight", "lodging", "transport", "activity", "insurance"})
 BOOKING_STATUSES = frozenset({"draft", "pending", "confirmed", "cancelled"})
+_MAX_UTC_DT = datetime.max.replace(tzinfo=timezone.utc)
+
+
+class _SortableSegment(Protocol):
+    departure_utc: datetime | None
+
+
+class _SortableBooking(Protocol):
+    id: object
+    sort_order: int
+    created_at: datetime
+    segments: Sequence[_SortableSegment]
+
+
+TBooking = TypeVar("TBooking", bound=_SortableBooking)
 
 
 def validate_booking_type(booking_type: str) -> str:
@@ -54,3 +71,31 @@ def compute_projected_arrival_date(
     if arrival_local.date() > departure_local.date():
         return arrival_local.date()
     return None
+
+
+def _as_utc(value: datetime) -> datetime:
+    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+
+
+def _booking_sort_key(
+    booking: _SortableBooking,
+) -> tuple[int, datetime, int, datetime, str]:
+    departures = [
+        _as_utc(seg.departure_utc)
+        for seg in booking.segments
+        if seg.departure_utc is not None
+    ]
+    has_no_segments = 0 if booking.segments else 1
+    earliest = min(departures) if departures else _MAX_UTC_DT
+    return (
+        has_no_segments,
+        earliest,
+        booking.sort_order,
+        _as_utc(booking.created_at),
+        str(booking.id),
+    )
+
+
+def sort_bookings_chronologically(bookings: Sequence[TBooking]) -> list[TBooking]:
+    """Order bookings by earliest segment departure_utc, placing segment-less bookings last."""
+    return sorted(bookings, key=_booking_sort_key)

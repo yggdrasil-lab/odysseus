@@ -1632,4 +1632,84 @@ describe('Ticket 11 Immich Photo Strip & One-Way Markdown Export', () => {
       resetSharedPdfWorker()
     }
   })
+
+  it('orders Bookings Hub cards chronologically by earliest segment with segment-less bookings last', async () => {
+    const unscheduled: Booking = {
+      id: 'book-unscheduled',
+      trip_id: 'trip-1',
+      booking_type: 'insurance',
+      status: 'confirmed',
+      title: 'Horizon Travel Policy',
+      provider: 'Horizon Guard',
+      confirmation_code: 'HG-100',
+      quoted_cost: '95.00',
+      quoted_currency: 'NZD',
+      source_reference: null,
+      source_email_message_id: null,
+      notes: null,
+      sort_order: 0,
+      segments: [],
+      created_at: '2026-11-28T01:00:00Z',
+      updated_at: '2026-11-28T01:00:00Z',
+    }
+    const earlierLodging: Booking = {
+      id: 'book-lodging-early',
+      trip_id: 'trip-1',
+      booking_type: 'lodging',
+      status: 'confirmed',
+      title: 'Harbor View Hotel',
+      provider: 'Harbor View Hotel',
+      confirmation_code: 'HV-500',
+      quoted_cost: '540.00',
+      quoted_currency: 'NZD',
+      source_reference: null,
+      source_email_message_id: null,
+      notes: null,
+      sort_order: 2,
+      segments: [
+        {
+          id: 'seg-lodging-early',
+          booking_id: 'book-lodging-early',
+          segment_order: 0,
+          carrier: 'Harbor View Hotel',
+          flight_or_service_number: null,
+          origin_label: 'Harbor View Check-in',
+          origin_code: null,
+          destination_label: 'Harbor View Check-out',
+          destination_code: null,
+          departure_local: '2027-01-11T15:00:00',
+          departure_tz: 'Pacific/Auckland',
+          arrival_local: '2027-01-12T11:00:00',
+          arrival_tz: 'Pacific/Auckland',
+          departure_utc: '2027-01-11T02:00:00Z',
+          arrival_utc: '2027-01-11T22:00:00Z',
+          seat_or_cabin: null,
+          terminal_gate: null,
+          notes: null,
+          day_offset: 1,
+          projected_arrival_date: '2027-01-12',
+          created_at: '',
+          updated_at: '',
+        },
+      ],
+      created_at: '2026-11-29T05:00:00Z',
+      updated_at: '2026-11-29T05:00:00Z',
+    }
+
+    const adapter = createSyntheticAdapter({ extraBookings: [unscheduled, earlierLodging] })
+    render(<App adapter={adapter} offlineStorage={new InMemoryOfflineStorageAdapter()} />)
+
+    await screen.findAllByRole('heading', { name: 'Pacific Explorer' })
+
+    const bookingsSection = document.getElementById('section-bookings')
+    expect(bookingsSection).not.toBeNull()
+    const cardIds = Array.from(
+      bookingsSection!.querySelectorAll('[data-testid^="booking-card-"]'),
+    ).map((el) => el.getAttribute('data-testid'))
+    expect(cardIds).toEqual([
+      'booking-card-book-lodging-early',
+      'booking-card-book-1',
+      'booking-card-book-unscheduled',
+    ])
+  })
 })
