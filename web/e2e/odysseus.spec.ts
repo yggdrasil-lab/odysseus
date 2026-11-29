@@ -1394,7 +1394,7 @@ for (const platform of MOBILE_PLATFORMS) {
       const mobileLegBacklog = mobile.getByTestId('leg-backlog-card-22222222-2222-4222-8222-222222222201')
       await expect(mobileLegBacklog).toContainText('Waterfront Tram Loop')
       await assertMinTouchHeight(mobileLegBacklog.getByRole('button', { name: /Harbor City Ideas/i }))
-      await assertMinTouchHeight(mobileLegBacklog.getByRole('button', { name: /\+ Add idea/i }))
+      await assertMinTouchHeight(mobileLegBacklog.getByRole('button', { name: /^Add idea$/i }))
       await expect(mobile.locator('#section-backlog')).toContainText('Night Market Tasting')
       await expect(mobile.locator('#section-backlog')).not.toContainText('Waterfront Tram Loop')
       await assertNoHorizontalOverflow(page)
