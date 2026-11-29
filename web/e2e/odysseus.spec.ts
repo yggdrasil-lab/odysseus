@@ -488,10 +488,10 @@ async function mockOdysseusApi(
           id: '66666666-6666-4666-8666-666666666601',
           checklist_id: '55555555-5555-4555-8555-555555555501',
           leg_id: legs[0].id,
-          label: 'Passport & rail pass',
+          label: 'Passport, regional transit card, and waterproof travel pouch for harbor ferry',
           is_completed: false,
-          due_date: null,
-          note: null,
+          due_date: '2027-01-10',
+          note: 'Keep digital backup scan offline and pack universal USB-C adapter in outer pocket.',
           sort_order: 0,
           created_at: '2027-01-01T00:00:00Z',
           updated_at: '2027-01-01T00:00:00Z',
@@ -1239,7 +1239,7 @@ const MOBILE_PLATFORMS = [
   },
   {
     name: 'android',
-    captureLists: false,
+    captureLists: true,
     options: {
       viewport: devices['Pixel 7'].viewport,
       userAgent: devices['Pixel 7'].userAgent,
@@ -1437,6 +1437,10 @@ for (const platform of MOBILE_PLATFORMS) {
       if (platform.captureLists) {
         await bottomNav.getByRole('button', { name: 'Lists' }).click()
         await expect(mobile.getByText('Carry-on Essentials')).toBeVisible()
+        await expect(
+          mobile.getByText('Keep digital backup scan offline and pack universal USB-C adapter in outer pocket.'),
+        ).toBeVisible()
+        await expect(mobile.getByText('Due 2027-01-10')).toBeVisible()
         await assertNoHorizontalOverflow(page)
         await page.screenshot({ path: `screenshots/${platform.name}/05-lists.png`, fullPage: true })
       }
