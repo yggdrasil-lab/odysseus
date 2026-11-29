@@ -797,6 +797,96 @@ describe('Odysseus Wave 3 Workspace Shell', () => {
     expect(screen.getByTestId('map-preview-panel')).toBeInTheDocument()
   })
 
+  it('renders lodging Check-in and Check-out labels with nights badges in timeline and Bookings Hub', async () => {
+    const lodgingBooking: Booking = {
+      id: 'book-lodging',
+      trip_id: 'trip-1',
+      booking_type: 'lodging',
+      status: 'confirmed',
+      title: 'Harbor Inn',
+      provider: 'Harbor Inn',
+      confirmation_code: 'INN202',
+      quoted_cost: '420.00',
+      quoted_currency: 'NZD',
+      source_reference: null,
+      source_email_message_id: null,
+      notes: null,
+      sort_order: 1,
+      segments: [
+        {
+          id: 'seg-lodging',
+          booking_id: 'book-lodging',
+          segment_order: 0,
+          carrier: 'Harbor Inn',
+          flight_or_service_number: null,
+          origin_label: 'North Quay Check-in',
+          origin_code: null,
+          destination_label: 'South Pier Check-out',
+          destination_code: null,
+          departure_local: '2027-01-12T15:00:00',
+          departure_tz: 'Pacific/Auckland',
+          arrival_local: '2027-01-14T11:00:00',
+          arrival_tz: 'Pacific/Auckland',
+          departure_utc: '2027-01-12T02:00:00Z',
+          arrival_utc: '2027-01-13T22:00:00Z',
+          seat_or_cabin: null,
+          terminal_gate: null,
+          notes: null,
+          day_offset: 2,
+          projected_arrival_date: '2027-01-14',
+          created_at: '',
+          updated_at: '',
+        },
+      ],
+      created_at: '',
+      updated_at: '',
+    }
+    const baseAdapter = createSyntheticAdapter({ extraBookings: [lodgingBooking] })
+    const adapter: OdysseusApiAdapter = {
+      ...baseAdapter,
+      getWorkspace: async (tripId: string) => {
+        const ws = await baseAdapter.getWorkspace(tripId)
+        return {
+          ...ws,
+          days: [
+            ...ws.days,
+            {
+              id: 'day-3',
+              trip_id: ws.trip.id,
+              date: '2027-01-14',
+              title: 'Departure Morning',
+              notes: null,
+              created_at: '',
+              updated_at: '',
+            },
+          ],
+        }
+      },
+    }
+    render(<App adapter={adapter} offlineStorage={new InMemoryOfflineStorageAdapter()} />)
+
+    await screen.findAllByRole('heading', { name: 'Pacific Explorer' })
+
+    const checkInDayCards = screen.getAllByTestId('day-card-2027-01-12')
+    expect(checkInDayCards[0]).toHaveTextContent('Check-in: Harbor Inn')
+    expect(checkInDayCards[0]).toHaveTextContent('2 nights')
+    expect(checkInDayCards[0]).toHaveTextContent('North Quay Check-in')
+    expect(checkInDayCards[0]).not.toHaveTextContent('Arrival:')
+
+    const checkOutDayCards = screen.getAllByTestId('day-card-2027-01-14')
+    expect(checkOutDayCards[0]).toHaveTextContent('Check-out: Harbor Inn')
+    expect(checkOutDayCards[0]).toHaveTextContent('South Pier Check-out')
+    expect(checkOutDayCards[0]).not.toHaveTextContent('Arrival:')
+    expect(checkOutDayCards[0]).not.toHaveTextContent('+2')
+
+    const lodgingCards = screen.getAllByTestId('booking-card-book-lodging')
+    expect(lodgingCards[0]).toHaveTextContent('Check-in: 2027-01-12')
+    expect(lodgingCards[0]).toHaveTextContent('Check-out: 2027-01-14')
+    expect(lodgingCards[0]).toHaveTextContent('2 nights')
+    expect(lodgingCards[0]).not.toHaveTextContent('Dep:')
+    expect(lodgingCards[0]).not.toHaveTextContent('Arr:')
+  })
+
   it('toggles checklist item and adds new itinerary item via modal', async () => {
     const adapter = createSyntheticAdapter()
     render(<App adapter={adapter} offlineStorage={new InMemoryOfflineStorageAdapter()} />)

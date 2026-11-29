@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react'
-import { CheckCircle2, Eye, FileText, Pencil, Plane, Plus, Ticket, Trash2, Upload } from 'lucide-react'
+import { BedDouble, CheckCircle2, Eye, FileText, Pencil, Plane, Plus, Ticket, Trash2, Upload } from 'lucide-react'
 import {
   AlertBanner,
   Button,
@@ -63,8 +63,49 @@ function extractUploadError(err: unknown): string {
   return err instanceof Error ? err.message : 'Attachment upload failed.'
 }
 
-const SegmentSummaryRow: React.FC<{ segment: BookingSegment }> = ({ segment }) => {
+interface BookingSegmentSummaryMeta {
+  isLodging: boolean
+  badgeLabel: string | null
+  badgeVariant: StatusBadgeVariant
+  startLabel: string
+  endLabel: string
+  startDate: string | null
+  endDate: string | null
+}
+
+function formatBookingSegmentSummary(
+  segment: BookingSegment,
+  bookingType: BookingType,
+): BookingSegmentSummaryMeta {
+  const isLodging = bookingType === 'lodging'
   const depDate = extractLocalDate(segment.departure_local)
+  if (isLodging) {
+    const nights = segment.day_offset > 0
+      ? `${segment.day_offset} ${segment.day_offset === 1 ? 'night' : 'nights'}`
+      : null
+    return {
+      isLodging: true,
+      badgeLabel: nights,
+      badgeVariant: 'info',
+      startLabel: 'Check-in:',
+      endLabel: 'Check-out:',
+      startDate: depDate,
+      endDate: segment.projected_arrival_date ?? extractLocalDate(segment.arrival_local),
+    }
+  }
+  return {
+    isLodging: false,
+    badgeLabel: segment.day_offset > 0 ? `+${segment.day_offset}` : null,
+    badgeVariant: 'warning',
+    startLabel: 'Dep:',
+    endLabel: 'Arr:',
+    startDate: depDate,
+    endDate: segment.projected_arrival_date,
+  }
+}
+
+const SegmentSummaryRow: React.FC<{ segment: BookingSegment; bookingType: BookingType }> = ({ segment, bookingType }) => {
+  const meta = formatBookingSegmentSummary(segment, bookingType)
   const depTime = formatSegmentWallClock(segment.departure_local, segment.departure_utc, segment.departure_tz)
   const arrTime = formatSegmentWallClock(segment.arrival_local, segment.arrival_utc, segment.arrival_tz)
   const origin = segment.origin_code ? `${segment.origin_code} (${segment.origin_label})` : segment.origin_label
@@ -74,11 +115,17 @@ const SegmentSummaryRow: React.FC<{ segment: BookingSegment }> = ({ segment }) =
     <div className="rounded-lg bg-card/75 border border-border/70 px-2.5 py-2 space-y-1 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex flex-wrap items-center gap-1.5 font-semibold text-foreground">
-          <Plane className="w-3.5 h-3.5 text-accent shrink-0" />
+          {meta.isLodging ? (
+            <BedDouble className="w-3.5 h-3.5 text-accent shrink-0" />
+          ) : (
+            <Plane className="w-3.5 h-3.5 text-accent shrink-0" />
+          )}
           <span>{origin}</span>
           <span className="text-muted">-&gt;</span>
           <span>{dest}</span>
-          {segment.day_offset > 0 && <StatusBadge label={`+${segment.day_offset}`} variant="warning" size="xs" showDot={false} />}
+          {meta.badgeLabel ? (
+            <StatusBadge label={meta.badgeLabel} variant={meta.badgeVariant} size="xs" showDot={false} />
+          ) : null}
         </div>
         {(Boolean(segment.carrier) || Boolean(segment.flight_or_service_number)) && (
           <span className="font-mono text-[11px] text-accent">
@@ -87,8 +134,8 @@ const SegmentSummaryRow: React.FC<{ segment: BookingSegment }> = ({ segment }) =
         )}
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted font-mono">
-        <span>Dep: {depDate ? `${depDate} ` : ''}{depTime}</span>
-        <span>Arr: {segment.projected_arrival_date ? `${segment.projected_arrival_date} ` : ''}{arrTime}</span>
+        <span>{meta.startLabel} {meta.startDate ? `${meta.startDate} ` : ''}{depTime}</span>
+        <span>{meta.endLabel} {meta.endDate ? `${meta.endDate} ` : ''}{arrTime}</span>
         {Boolean(segment.seat_or_cabin) && <span>Seat: {segment.seat_or_cabin}</span>}
         {Boolean(segment.terminal_gate) && <span>Gate: {segment.terminal_gate}</span>}
       </div>
@@ -234,7 +281,7 @@ const BookingCard: React.FC<{
       <BookingCardHeader booking={booking} readOnly={readOnly} companionMode={companionMode} onEdit={onEdit} onConfirm={onConfirm} onDelete={onDelete} />
       {orderedSegments.length > 0 && (
         <div className="space-y-1.5">
-          {orderedSegments.map((seg) => <SegmentSummaryRow key={seg.id} segment={seg} />)}
+          {orderedSegments.map((seg) => <SegmentSummaryRow key={seg.id} segment={seg} bookingType={booking.booking_type} />)}
         </div>
       )}
       {Boolean(booking.notes) && <p className="text-xs text-slate-300 leading-relaxed">{booking.notes}</p>}
