@@ -10,6 +10,7 @@ from app.schemas.bookings import (
     BookingStatus,
     BookingType,
     BookingUpdate,
+    InboundBookingMergeRequest,
     UnassignedBookingRead,
 )
 from app.schemas.budget import (
@@ -135,6 +136,7 @@ __all__ = [
     "ImmichPhotoItemRead",
     "ImmichPhotoSource",
     "ImmichPhotoStatus",
+    "InboundBookingMergeRequest",
     "InboundEmailAttachmentPayload",
     "InboundEmailIngestResponse",
     "InboundEmailWebhookPayload",

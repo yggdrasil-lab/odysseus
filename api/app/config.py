@@ -72,6 +72,11 @@ class Settings(BaseSettings):
         default="",
         validation_alias=AliasChoices("ODYSSEUS_IMMICH_API_URL", "IMMICH_API_URL"),
     )
+    muninn_api_base: str = ""
+    muninn_api_key: str = ""
+    muninn_api_key_file: str = ""
+    muninn_model: str = "app-synthesize"
+    muninn_timeout_seconds: float = 60.0
 
     model_config = SettingsConfigDict(
         env_prefix="ODYSSEUS_",
@@ -82,6 +87,8 @@ class Settings(BaseSettings):
     def _load_and_validate(self) -> "Settings":
         """Resolve Swarm secret files and validate production configuration."""
         self._load_secret_files()
+        if self.muninn_timeout_seconds <= 0:
+            raise ValueError("ODYSSEUS_MUNINN_TIMEOUT_SECONDS must be > 0.")
         if self.environment.strip().lower() == "production":
             self._validate_production_requirements()
         if "database_url" not in self.model_fields_set and self.db_password:
@@ -97,6 +104,7 @@ class Settings(BaseSettings):
             ("mcp_token", "mcp_token_file", "MCP token"),
             ("integration_token", "integration_token_file", "Integration token"),
             ("immich_api_key", "immich_api_key_file", "Immich API key"),
+            ("muninn_api_key", "muninn_api_key_file", "Muninn API key"),
         )
         for value_attr, file_attr, label in bindings:
             file_path = getattr(self, file_attr)
@@ -111,6 +119,8 @@ class Settings(BaseSettings):
             ("mcp_token", "ODYSSEUS_MCP_TOKEN (or ODYSSEUS_MCP_TOKEN_FILE)"),
             ("integration_token", "ODYSSEUS_INTEGRATION_TOKEN (or ODYSSEUS_INTEGRATION_TOKEN_FILE)"),
             ("immich_api_key", "IMMICH_API_KEY (or IMMICH_API_KEY_FILE)"),
+            ("muninn_api_base", "ODYSSEUS_MUNINN_API_BASE"),
+            ("muninn_api_key", "ODYSSEUS_MUNINN_API_KEY (or ODYSSEUS_MUNINN_API_KEY_FILE)"),
             ("plutus_api_url", "PLUTUS_API_URL"),
             ("chronos_api_url", "CHRONOS_API_URL"),
             ("immich_api_url", "IMMICH_API_URL"),

@@ -353,6 +353,9 @@ async function mockOdysseusApi(
             raw_email_payload: {
               from_address: 'Bluebridge <bookings@bluebridge.example>',
               subject: 'Ferry Confirmation DRFT88',
+              received_at: '2027-01-10T06:00:00Z',
+              matched_trip_reason: 'exact_date_match',
+              body_text: 'Departing 12 Jan 2027 from Wellington.\nCheck-in closes 45 minutes prior.',
               excerpt: 'Departing 12 Jan 2027 from Wellington.',
             },
             notes: 'From: bookings@bluebridge.example',
@@ -382,6 +385,8 @@ async function mockOdysseusApi(
           raw_email_payload: {
             from_address: 'Harbour Lodge <reservations@harbourlodge.example>',
             subject: 'Fwd: Harbour Lodge Voucher',
+            received_at: '2027-01-10T07:00:00Z',
+            body_text: 'Check-in 2027-09-10 for Alex Tan.\nTotal SGD 420.50.',
             excerpt: 'Check-in 2027-09-10 for Alex Tan. Total SGD 420.50.',
           },
           notes: 'Skipped oversized attachments (>15 MB): brochure-huge.pdf',
@@ -418,6 +423,8 @@ async function mockOdysseusApi(
           raw_email_payload: {
             from_address: 'Skyline Tours <tickets@skylinetours.example>',
             subject: 'Observatory Entry Pass',
+            received_at: '2027-01-10T08:00:00Z',
+            body_text: 'Admission ticket for Alex Tan.\nValid all day.',
             excerpt: 'Admission ticket for Alex Tan.',
           },
           notes: null,
@@ -1121,6 +1128,53 @@ async function mockOdysseusApi(
       await route.fulfill({ json: assigned })
       return
     }
+    const inboundMergeMatch = path.match(/^\/inbound-bookings\/([^/]+)\/merge$/)
+    if (inboundMergeMatch && req.method() === 'POST') {
+      const sourceId = inboundMergeMatch[1]
+      const body = req.postDataJSON() as { target_booking_id: string }
+      const idx = unassignedBookings.findIndex((b) => b.id === sourceId)
+      const target = bookings.find((b) => b.id === body.target_booking_id)
+      if (idx === -1 || !target) {
+        await route.fulfill({ status: 404, json: { detail: 'Booking not found' } })
+        return
+      }
+      const [removed] = unassignedBookings.splice(idx, 1)
+      const movedAttachments = (removed.attachments as Array<Record<string, unknown>>) ?? []
+      const existingShas = new Set(attachments.map((a) => a.sha256))
+      for (const att of movedAttachments) {
+        if (!existingShas.has(String(att.sha256))) {
+          existingShas.add(String(att.sha256))
+          attachments.push({
+            ...(att as (typeof attachments)[number]),
+            trip_id: trip.id,
+            booking_id: target.id,
+          })
+        }
+      }
+      const targetRecord = target as Record<string, unknown>
+      const existingPayload = (targetRecord.raw_email_payload as Record<string, unknown> | undefined) ?? {}
+      const existingMerged = Array.isArray(existingPayload.merged_emails)
+        ? existingPayload.merged_emails
+        : []
+      const removedPayload = (removed.raw_email_payload as Record<string, unknown> | undefined) ?? {}
+      targetRecord.raw_email_payload = {
+        ...removedPayload,
+        ...existingPayload,
+        merged_emails: [
+          ...existingMerged,
+          {
+            message_id: removed.source_email_message_id ?? null,
+            subject: removedPayload.subject ?? removed.title,
+            from_address: removedPayload.from_address ?? null,
+            received_at: removedPayload.received_at ?? null,
+            matched_by: 'manual_merge',
+            body_text: removedPayload.body_text ?? removedPayload.excerpt ?? null,
+          },
+        ],
+      }
+      await route.fulfill({ json: target })
+      return
+    }
     const unassignedDeleteMatch = path.match(/^\/bookings\/unassigned\/([^/]+)$/)
     if (unassignedDeleteMatch && req.method() === 'DELETE') {
       const targetId = unassignedDeleteMatch[1]
@@ -1313,6 +1367,7 @@ test.describe('Desktop Visual Inspection - Wave 3 Bookings & MapLibre', () => {
     await expect(desktop.getByRole('heading', { name: 'Pacific Air AKL to HND' })).toBeVisible()
     await expect(desktop.getByText('ODYS99')).toHaveCount(0)
     await expect(desktop.getByText('Station Locker Memo')).toHaveCount(0)
+    await expect(desktop.getByTestId('source-email-toggle')).toHaveCount(0)
     const header = page.locator('header').first()
     await expect(header.getByRole('button', { name: 'New Trip' })).toHaveCount(0)
     await expect(header.getByRole('button', { name: 'Share trip' })).toHaveCount(0)
@@ -1432,6 +1487,9 @@ for (const platform of MOBILE_PLATFORMS) {
       await expect(mobile).toBeVisible()
       await expect(bottomNav.getByRole('button', { name: 'Budget' })).toHaveCount(0)
       await assertMinTouchHeight(bottomNav.getByRole('button', { name: 'Itinerary' }))
+      await bottomNav.getByRole('button', { name: 'Bookings' }).click()
+      await expect(mobile.getByTestId('source-email-toggle')).toHaveCount(0)
+      await bottomNav.getByRole('button', { name: 'Itinerary' }).click()
       await assertNoHorizontalOverflow(page)
       expect(apiPaths.some((p) => p.startsWith('/trips'))).toBe(false)
       await page.waitForTimeout(300)
@@ -1464,17 +1522,27 @@ test.describe('Ticket 10 - Inbound Email Bookings & Draft Review', () => {
     await page.screenshot({ path: 'screenshots/desktop/10-inbound-inbox.png' })
 
     const firstCard = inbox.getByTestId('inbound-booking-card-77777777-1111-4111-8111-111111111101')
+    await firstCard.getByTestId('source-email-toggle').click()
+    await expect(firstCard.getByTestId('source-email-panel')).toContainText('Check-in 2027-09-10 for Alex Tan.')
     await firstCard.getByRole('button', { name: 'Assign & Confirm' }).click()
     await expect(inbox).toContainText('Inbound Bookings Inbox (1)')
     await expect(desktop.getByTestId('booking-card-77777777-1111-4111-8111-111111111101')).toBeVisible()
 
     const secondCard = inbox.getByTestId('inbound-booking-card-77777777-1111-4111-8111-111111111102')
-    await secondCard.getByRole('button', { name: 'Dismiss' }).click()
+    await secondCard.getByLabel('Merge into existing booking for Observatory Entry Pass').selectOption('99999999-9999-4999-8999-999999999901')
+    await secondCard.getByRole('button', { name: 'Merge' }).click()
     await expect(inbox).toHaveCount(0)
+
+    const mergedTargetCard = desktop.getByTestId('booking-card-99999999-9999-4999-8999-999999999901')
+    await expect(mergedTargetCard.getByTestId('source-email-toggle')).toContainText('+1 merged')
+    await mergedTargetCard.getByTestId('source-email-toggle').click()
+    await expect(mergedTargetCard.getByTestId('source-email-panel')).toContainText('Observatory Entry Pass')
 
     const draftCard = desktop.getByTestId('booking-card-99999999-9999-4999-8999-999999999903')
     await expect(draftCard).toContainText('From Iris')
     await expect(draftCard).toContainText('DRFT88')
+    await draftCard.getByTestId('source-email-toggle').click()
+    await expect(draftCard.getByTestId('source-email-panel')).toContainText('Check-in closes 45 minutes prior.')
     await draftCard.getByRole('button', { name: 'Confirm' }).click()
     await expect(draftCard.getByRole('button', { name: 'Confirm' })).toHaveCount(0)
     await expect(draftCard).toContainText('confirmed')
@@ -1508,6 +1576,9 @@ for (const platform of MOBILE_PLATFORMS) {
       await expect(mobile.getByTestId('booking-card-77777777-1111-4111-8111-111111111101')).toBeVisible()
 
       const draftCard = mobile.getByTestId('booking-card-99999999-9999-4999-8999-999999999903')
+      await assertMinTouchHeight(draftCard.getByTestId('source-email-toggle'))
+      await draftCard.getByTestId('source-email-toggle').click()
+      await expect(draftCard.getByTestId('source-email-panel')).toContainText('Check-in closes 45 minutes prior.')
       await assertMinTouchHeight(draftCard.getByRole('button', { name: 'Confirm' }))
       await draftCard.getByRole('button', { name: 'Confirm' }).click()
       await expect(draftCard.getByRole('button', { name: 'Confirm' })).toHaveCount(0)

@@ -19,7 +19,13 @@ from app.adapters import (
     UrlResolverAdapter,
 )
 from app.config import Settings, settings
+from app.domain.errors import DomainUpstreamError
 from app.domain.rate_limit import InMemoryRateLimiter
+from app.services.booking_extractor import (
+    BookingExtractorPort,
+    MuninnBookingExtractorAdapter,
+    NullBookingExtractor,
+)
 
 _default_share_rate_limiter = InMemoryRateLimiter(limit=60, window_seconds=60)
 
@@ -74,3 +80,21 @@ def get_immich_adapter(request: Request) -> ImmichClientAdapter:
 def get_share_rate_limiter(request: Request) -> InMemoryRateLimiter:
     """Provide the per-IP sliding-window rate limiter bound to the FastAPI app."""
     return getattr(request.app.state, "share_rate_limiter", _default_share_rate_limiter)
+
+
+def get_booking_extractor(request: Request) -> BookingExtractorPort:
+    """Provide the configured Muninn booking extractor or fail loud outside dev/test."""
+    override = getattr(request.app.state, "booking_extractor", None)
+    if override is not None:
+        return override
+    resolved = get_app_settings(request)
+    if resolved.muninn_api_base.strip() and resolved.muninn_api_key.strip():
+        return MuninnBookingExtractorAdapter(
+            api_base=resolved.muninn_api_base,
+            api_key=resolved.muninn_api_key,
+            model=resolved.muninn_model,
+            timeout_seconds=resolved.muninn_timeout_seconds,
+        )
+    if resolved.environment.strip().lower() in {"development", "test"}:
+        return NullBookingExtractor()
+    raise DomainUpstreamError("Muninn booking extractor is not configured.")

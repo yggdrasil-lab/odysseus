@@ -68,8 +68,10 @@ function buildBookingsAndListsNodes(props: WorkspaceViewsProps) {
         bookings={state.unassignedBookings}
         trips={state.trips}
         selectedTripId={state.selectedTripId}
+        targetBookings={workspace.bookings}
         readOnly={readOnly}
         onAssign={state.assignUnassignedBooking}
+        onMerge={state.mergeInboundBooking}
         onDismiss={state.deleteUnassignedBooking}
         onViewAttachment={props.onViewAttachment}
       />

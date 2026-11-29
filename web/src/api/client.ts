@@ -15,6 +15,7 @@ import type {
   ChronosSyncRequest,
   ChronosSyncResponse,
   DayRoutesComputeResponse,
+  InboundBookingMergePayload,
   ItineraryItem,
   ItineraryItemCreatePayload,
   ItineraryItemUpdatePayload,
@@ -117,6 +118,7 @@ export interface OdysseusApiAdapter {
   deleteBooking(tripId: string, bookingId: string): Promise<void>
   listUnassignedBookings(signal?: AbortSignal): Promise<UnassignedBooking[]>
   assignUnassignedBooking(bookingId: string, payload: AssignBookingPayload): Promise<Booking>
+  mergeInboundBooking(bookingId: string, payload: InboundBookingMergePayload): Promise<Booking>
   deleteUnassignedBooking(bookingId: string): Promise<void>
   unassignedAttachmentContentUrl(bookingId: string, attachmentId: string): string
   uploadAttachment(tripId: string, file: File, bookingId?: string | null): Promise<Attachment>
@@ -389,6 +391,13 @@ export class OdysseusHttpAdapter implements OdysseusApiAdapter {
 
   assignUnassignedBooking(bookingId: string, payload: AssignBookingPayload): Promise<Booking> {
     return this.request<Booking>(`/bookings/unassigned/${bookingId}/assign`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  }
+
+  mergeInboundBooking(bookingId: string, payload: InboundBookingMergePayload): Promise<Booking> {
+    return this.request<Booking>(`/inbound-bookings/${bookingId}/merge`, {
       method: 'POST',
       body: JSON.stringify(payload),
     })

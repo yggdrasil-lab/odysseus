@@ -198,8 +198,10 @@ const EmptyTripsView: React.FC<{
       bookings={state.unassignedBookings}
       trips={state.trips}
       selectedTripId={state.selectedTripId}
+      targetBookings={[]}
       readOnly={state.isOffline}
       onAssign={state.assignUnassignedBooking}
+      onMerge={state.mergeInboundBooking}
       onDismiss={state.deleteUnassignedBooking}
       onViewAttachment={onViewAttachment}
     />

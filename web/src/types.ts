@@ -174,6 +174,34 @@ export interface BookingSegmentCreatePayload {
   notes?: string | null
 }
 
+export interface MergedEmailRecord {
+  email_id?: string | null
+  message_id?: string | null
+  from_address?: string | null
+  subject?: string | null
+  received_at?: string | null
+  matched_by?: string | null
+  body_text?: string | null
+}
+
+export interface RawEmailPayload {
+  email_id?: string | null
+  message_id?: string | null
+  route_target?: string | null
+  from_address?: string | null
+  to_address?: string | null
+  subject?: string | null
+  received_at?: string | null
+  jev_verdict?: string | Record<string, unknown> | null
+  matched_trip_reason?: string | null
+  skipped_attachments?: string[]
+  attachment_filenames?: string[]
+  body_text?: string | null
+  excerpt?: string | null
+  merged_emails?: MergedEmailRecord[]
+  [key: string]: unknown
+}
+
 export interface Booking {
   id: string
   trip_id: string | null
@@ -186,7 +214,7 @@ export interface Booking {
   quoted_currency: string | null
   source_reference: string | null
   source_email_message_id: string | null
-  raw_email_payload?: Record<string, unknown> | null
+  raw_email_payload?: RawEmailPayload | null
   notes: string | null
   sort_order: number
   segments: BookingSegment[]
@@ -201,6 +229,10 @@ export interface UnassignedBooking extends Booking {
 export interface AssignBookingPayload {
   trip_id: string
   confirm?: boolean
+}
+
+export interface InboundBookingMergePayload {
+  target_booking_id: string
 }
 
 export interface BookingCreatePayload {

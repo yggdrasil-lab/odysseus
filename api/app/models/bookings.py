@@ -50,7 +50,7 @@ class Booking(Base):
     status: Mapped[str] = mapped_column(String(32), nullable=False, server_default="draft")
     title: Mapped[str] = mapped_column(String(250), nullable=False)
     provider: Mapped[str | None] = mapped_column(String(160), nullable=True)
-    confirmation_code: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    confirmation_code: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
     quoted_cost: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     quoted_currency: Mapped[str | None] = mapped_column(String(8), nullable=True)
     source_reference: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -144,7 +144,7 @@ class Attachment(Base):
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     mime_type: Mapped[str] = mapped_column(String(128), nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
-    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     content_bytes: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     extracted_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(

@@ -6,9 +6,10 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.dependencies import get_app_settings
+from app.dependencies import get_app_settings, get_booking_extractor
 from app.schemas import InboundEmailIngestResponse, InboundEmailWebhookPayload
 from app.services import email_ingestion_service
+from app.services.booking_extractor import BookingExtractorPort
 
 router = APIRouter(prefix="/integrations", tags=["Integrations"])
 
@@ -45,8 +46,13 @@ def ingest_inbound_email(
     response: Response,
     _: None = Depends(require_integration_token),
     db: Session = Depends(get_db),
+    extractor: BookingExtractorPort = Depends(get_booking_extractor),
 ) -> InboundEmailIngestResponse:
-    """Stage an inbound travel booking and attachments idempotently from Iris."""
-    result, created = email_ingestion_service.ingest_inbound_email(db, payload)
+    """Stage or merge an inbound travel booking and attachments idempotently from Iris."""
+    result, created = email_ingestion_service.ingest_inbound_email(
+        db,
+        payload,
+        extractor=extractor,
+    )
     response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
     return result

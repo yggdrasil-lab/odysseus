@@ -108,6 +108,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     application.include_router(notes.router)
     application.include_router(bookings.router)
     application.include_router(inbound_bookings.router)
+    application.include_router(inbound_bookings.merge_alias_router)
     application.include_router(integrations.router)
     application.include_router(budget.router)
     application.include_router(chronos.router)

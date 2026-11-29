@@ -298,6 +298,12 @@ describe('OdysseusHttpAdapter fail-loud boundary', () => {
           headers: { 'content-type': 'application/json' },
         }),
       )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ...assignedBooking, id: 'book-1' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      )
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
 
     const adapter = new OdysseusHttpAdapter({ fetchImpl: fetchMock })
@@ -316,9 +322,14 @@ describe('OdysseusHttpAdapter fail-loud boundary', () => {
     expect(fetchMock.mock.calls[2][0]).toBe('/api/trips/trip-1/bookings/book-2/confirm')
     expect(fetchMock.mock.calls[2][1]?.method).toBe('POST')
 
+    const merged = await adapter.mergeInboundBooking('ub-1', { target_booking_id: 'book-1' })
+    expect(merged.id).toBe('book-1')
+    expect(fetchMock.mock.calls[3][0]).toBe('/api/inbound-bookings/ub-1/merge')
+    expect(fetchMock.mock.calls[3][1]?.method).toBe('POST')
+
     await adapter.deleteUnassignedBooking('ub-1')
-    expect(fetchMock.mock.calls[3][0]).toBe('/api/bookings/unassigned/ub-1')
-    expect(fetchMock.mock.calls[3][1]?.method).toBe('DELETE')
+    expect(fetchMock.mock.calls[4][0]).toBe('/api/bookings/unassigned/ub-1')
+    expect(fetchMock.mock.calls[4][1]?.method).toBe('DELETE')
 
     expect(adapter.unassignedAttachmentContentUrl('ub-1', 'att-9')).toBe(
       '/api/bookings/unassigned/ub-1/attachments/att-9/content',

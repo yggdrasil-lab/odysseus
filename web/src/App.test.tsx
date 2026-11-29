@@ -50,6 +50,7 @@ import type {
   ChronosSyncRequest,
   ChronosSyncResponse,
   DayRoutesComputeResponse,
+  InboundBookingMergePayload,
   ItineraryItem,
   ItineraryItemCreatePayload,
   ItineraryItemUpdatePayload,
@@ -568,6 +569,38 @@ function createSyntheticAdapter(
         attachments.push({ ...att, trip_id: payload.trip_id })
       }
       return assigned
+    },
+    mergeInboundBooking: async (bookingId: string, payload: InboundBookingMergePayload) => {
+      const idx = unassignedBookings.findIndex((b) => b.id === bookingId)
+      const source = unassignedBookings[idx]
+      unassignedBookings.splice(idx, 1)
+      const target = bookings.find((b) => b.id === payload.target_booking_id)!
+      const existingMerged = Array.isArray(target.raw_email_payload?.merged_emails)
+        ? target.raw_email_payload.merged_emails
+        : []
+      target.raw_email_payload = {
+        ...(target.raw_email_payload ?? (source.raw_email_payload ?? {})),
+        merged_emails: [
+          ...existingMerged,
+          {
+            message_id: source.source_email_message_id,
+            subject: source.title,
+            from_address: (source.raw_email_payload?.from_address as string | undefined) ?? null,
+            matched_by: 'manual_merge',
+            body_text: (source.raw_email_payload?.body_text as string | undefined) ??
+              (source.raw_email_payload?.excerpt as string | undefined) ??
+              null,
+          },
+        ],
+      }
+      const existingShas = new Set(attachments.map((a) => a.sha256))
+      for (const att of source.attachments) {
+        if (!existingShas.has(att.sha256)) {
+          existingShas.add(att.sha256)
+          attachments.push({ ...att, trip_id: target.trip_id, booking_id: target.id })
+        }
+      }
+      return { ...target }
     },
     deleteUnassignedBooking: async (bookingId: string) => {
       const idx = unassignedBookings.findIndex((b) => b.id === bookingId)
@@ -1233,6 +1266,108 @@ describe('Ticket 10 Inbound Email Bookings & Draft Review', () => {
     expect(await screen.findByText('Offline Read-Only')).toBeInTheDocument()
     expect(screen.getAllByText('From Iris').length).toBeGreaterThan(0)
     expect(screen.getAllByRole('button', { name: 'Confirm' })[0]).toBeDisabled()
+  })
+
+  it('expands collapsible Source Email disclosure with preserved line breaks and omits it in companionMode', async () => {
+    const emailBooking: Booking = {
+      id: 'book-email-1',
+      trip_id: 'trip-1',
+      booking_type: 'flight',
+      status: 'confirmed',
+      title: 'Skyline Air AKL to SYD',
+      provider: 'Skyline Air',
+      confirmation_code: 'ABC123',
+      quoted_cost: '750.00',
+      quoted_currency: 'NZD',
+      source_reference: 'iris-10;iris-21',
+      source_email_message_id: '<sky-1@airline.example>',
+      raw_email_payload: {
+        from_address: 'Skyline Air <bookings@skyline.example>',
+        subject: 'Skyline Air E-Ticket ABC123',
+        received_at: '2027-01-10T08:00:00Z',
+        matched_trip_reason: 'exact_date_match',
+        body_text: 'Flight SA 101\nDeparture 09:00 AKL\nArrival 10:45 SYD',
+        merged_emails: [
+          {
+            message_id: '<sky-2@airline.example>',
+            subject: 'Fwd: Updated Gate Info',
+            from_address: 'Alex Tan <alex@gmail.com>',
+            received_at: '2027-01-11T09:30:00Z',
+            matched_by: 'confirmation_code',
+            body_text: 'Gate B12 confirmed.',
+          },
+        ],
+      },
+      notes: null,
+      sort_order: 1,
+      segments: [],
+      created_at: '',
+      updated_at: '',
+    }
+    const adapter = createSyntheticAdapter({ extraBookings: [emailBooking] })
+    render(<App adapter={adapter} offlineStorage={new InMemoryOfflineStorageAdapter()} />)
+
+    const toggles = await screen.findAllByTestId('source-email-toggle')
+    expect(toggles[0]).toHaveAttribute('aria-expanded', 'false')
+    expect(toggles[0]).toHaveTextContent('+1 merged')
+    expect(screen.queryByTestId('source-email-panel')).not.toBeInTheDocument()
+
+    fireEvent.click(toggles[0])
+    expect(toggles[0]).toHaveAttribute('aria-expanded', 'true')
+    const panel = await screen.findByTestId('source-email-panel')
+    expect(panel).toHaveTextContent('Skyline Air E-Ticket ABC123')
+    expect(panel).toHaveTextContent('exact date match')
+    expect(panel).toHaveTextContent('Merged Emails (1)')
+    expect(panel).toHaveTextContent('Gate B12 confirmed.')
+    const bodyEl = screen.getByTestId('source-email-body')
+    expect(bodyEl.className).toContain('whitespace-pre-wrap')
+    expect(bodyEl.textContent).toContain('Flight SA 101\nDeparture 09:00 AKL')
+
+    cleanup()
+    render(
+      <App
+        adapter={adapter}
+        offlineStorage={new InMemoryOfflineStorageAdapter()}
+        initialPath="/share/tok-synthetic-1"
+      />,
+    )
+    expect(await screen.findByText('Shared Read-Only')).toBeInTheDocument()
+    expect(screen.queryByTestId('source-email-toggle')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('source-email-panel')).not.toBeInTheDocument()
+  })
+
+  it('merges an unassigned inbound booking into an existing trip booking from InboundBookingsInbox', async () => {
+    const adapter = createSyntheticAdapter({
+      initialUnassigned: [
+        makeSampleUnassigned({
+          raw_email_payload: {
+            from_address: 'Skyline Air <tickets@skyline.example>',
+            subject: 'Updated Baggage Receipt',
+            received_at: '2027-01-11T10:00:00Z',
+            body_text: 'Baggage 2x23kg confirmed.\nSeat 14A.',
+          },
+        }),
+      ],
+    })
+    render(<App adapter={adapter} offlineStorage={new InMemoryOfflineStorageAdapter()} />)
+
+    const inbox = (await screen.findAllByTestId('inbound-bookings-inbox'))[0]
+    const inboxToggle = inbox.querySelector('[data-testid="source-email-toggle"]')!
+    fireEvent.click(inboxToggle)
+    expect(inbox).toHaveTextContent('Updated Baggage Receipt')
+
+    const mergeSelect = screen.getAllByLabelText(
+      'Merge into existing booking for Harbour Lodge Reservation',
+    )[0] as HTMLSelectElement
+    expect(mergeSelect.value).toBe('book-1')
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Merge' })[0])
+    await waitFor(() => {
+      expect(screen.queryByTestId('inbound-bookings-inbox')).not.toBeInTheDocument()
+    })
+
+    const assignedToggle = (await screen.findAllByTestId('source-email-toggle'))[0]
+    expect(assignedToggle).toHaveTextContent('+1 merged')
   })
 })
 

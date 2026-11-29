@@ -26,6 +26,7 @@ type DisplayBooking = Booking | SharedBooking
 type DisplayAttachment = Attachment | SharedAttachment
 import { formatBytesCompact } from '../utils/maps'
 import { extractLocalDate, formatSegmentWallClock } from '../utils/time'
+import { SourceEmailDisclosure } from './SourceEmailDisclosure'
 
 const MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 
@@ -285,6 +286,9 @@ const BookingCard: React.FC<{
         </div>
       )}
       {Boolean(booking.notes) && <p className="text-xs text-slate-300 leading-relaxed">{booking.notes}</p>}
+      {!companionMode && 'raw_email_payload' in booking && Boolean(booking.raw_email_payload) && (
+        <SourceEmailDisclosure payload={booking.raw_email_payload} />
+      )}
       {(attachments.length > 0 || !companionMode) && (
         <div className="space-y-2 pt-1 border-t border-border/50">
           {attachments.map((att) => <AttachmentRow key={att.id} attachment={att} readOnly={readOnly} companionMode={companionMode} onView={onViewAttachment} onDelete={onDeleteAttachment} />)}
