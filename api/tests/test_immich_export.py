@@ -483,3 +483,78 @@ def test_markdown_export_and_zero_immich_share_or_offline_leakage(
     bundle_resp = client.get(f"/trips/{trip_id}/offline-bundle")
     assert bundle_resp.status_code == 200
     assert "/photos" not in bundle_resp.text
+
+
+def test_markdown_export_groups_leg_scoped_backlog_items(
+    app_and_client: tuple[object, TestClient],
+) -> None:
+    """Verify Markdown export renders ordered ### <Leg Name> and ### Trip-Wide backlog sections."""
+    _app, client = app_and_client
+    trip_resp = client.post(
+        "/trips",
+        json={
+            "title": "Coast & Ridge",
+            "slug": "coast-and-ridge",
+            "status": "booked",
+            "start_date": "2027-06-01",
+            "end_date": "2027-06-04",
+            "home_timezone": "Pacific/Auckland",
+        },
+    )
+    assert trip_resp.status_code == 201
+    trip_id = trip_resp.json()["id"]
+
+    leg_b = client.post(
+        f"/trips/{trip_id}/legs",
+        json={
+            "name": "Ridge Village",
+            "primary_city": "Ridge Village",
+            "base_timezone": "Pacific/Auckland",
+            "start_date": "2027-06-03",
+            "end_date": "2027-06-04",
+            "sort_order": 2,
+        },
+    ).json()
+    leg_a = client.post(
+        f"/trips/{trip_id}/legs",
+        json={
+            "name": "Harbor Town",
+            "primary_city": "Harbor Town",
+            "base_timezone": "Pacific/Auckland",
+            "start_date": "2027-06-01",
+            "end_date": "2027-06-02",
+            "sort_order": 1,
+        },
+    ).json()
+
+    assert (
+        client.post(
+            f"/trips/{trip_id}/itinerary-items",
+            json={"title": "Alpine Tram Idea", "category": "transit", "status": "idea", "leg_id": leg_b["id"]},
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            f"/trips/{trip_id}/itinerary-items",
+            json={"title": "Pier Gelato", "category": "food", "status": "idea", "leg_id": leg_a["id"]},
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            f"/trips/{trip_id}/itinerary-items",
+            json={"title": "Pack Camera Tripod", "category": "other", "status": "idea"},
+        ).status_code
+        == 201
+    )
+
+    md = client.get(f"/trips/{trip_id}/export/markdown").text
+    assert "## Backlog Places & Ideas" in md
+    harbor_idx = md.index("### Harbor Town")
+    ridge_idx = md.index("### Ridge Village")
+    wide_idx = md.index("### Trip-Wide")
+    assert harbor_idx < ridge_idx < wide_idx
+    assert "Pier Gelato" in md[harbor_idx:ridge_idx]
+    assert "Alpine Tram Idea" in md[ridge_idx:wide_idx]
+    assert "Pack Camera Tripod" in md[wide_idx:]

@@ -26,6 +26,9 @@ class ItineraryItem(Base):
     day_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("days.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    leg_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("legs.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     title: Mapped[str] = mapped_column(String(250), nullable=False)
     category: Mapped[str] = mapped_column(String(32), nullable=False, server_default="activity")
     status: Mapped[str] = mapped_column(String(32), nullable=False, server_default="idea")

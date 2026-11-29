@@ -58,7 +58,7 @@ function useShellUiState() {
   const [mapDayId, setMapDayId] = useState('')
   const [tripModalOpen, setTripModalOpen] = useState(false)
   const [legModalOpen, setLegModalOpen] = useState(false)
-  const [itemModalDayId, setItemModalDayId] = useState<string | null | undefined>(undefined)
+  const [itemModalTarget, setItemModalTarget] = useState<{ dayId: string | null; legId: string | null } | null>(null)
   const [checklistModalOpen, setChecklistModalOpen] = useState(false)
   const [noteModalOpen, setNoteModalOpen] = useState(false)
   const [bookingModalOpen, setBookingModalOpen] = useState(false)
@@ -74,7 +74,7 @@ function useShellUiState() {
 
   return {
     mobileTab, setMobileTab, mapScope, setMapScope, mapLegId, setMapLegId, mapDayId, setMapDayId,
-    tripModalOpen, setTripModalOpen, legModalOpen, setLegModalOpen, itemModalDayId, setItemModalDayId,
+    tripModalOpen, setTripModalOpen, legModalOpen, setLegModalOpen, itemModalTarget, setItemModalTarget,
     checklistModalOpen, setChecklistModalOpen, noteModalOpen, setNoteModalOpen,
     bookingModalOpen, setBookingModalOpen, editingBooking, setEditingBooking,
     viewingAttachment, setViewingAttachment, placeModalOpen, setPlaceModalOpen,
@@ -105,9 +105,9 @@ const AppModalsHost: React.FC<{
     <WorkspaceModals
       tripModalOpen={ui.tripModalOpen} onCloseTripModal={() => ui.setTripModalOpen(false)} onCreateTrip={state.createTrip}
       legModalOpen={ui.legModalOpen} onCloseLegModal={() => ui.setLegModalOpen(false)} onCreateLeg={state.createLeg}
-      itemModalDayId={ui.itemModalDayId} days={workspace?.days ?? []} places={workspace?.places ?? []}
+      itemModalTarget={ui.itemModalTarget} days={workspace?.days ?? []} places={workspace?.places ?? []}
       defaultTimezone={workspace?.legs[0]?.base_timezone ?? workspace?.trip.home_timezone ?? 'Pacific/Auckland'}
-      onCloseItemModal={() => ui.setItemModalDayId(undefined)} onCreateItem={state.createItem}
+      onCloseItemModal={() => ui.setItemModalTarget(null)} onCreateItem={state.createItem}
       checklistModalOpen={ui.checklistModalOpen} onCloseChecklistModal={() => ui.setChecklistModalOpen(false)} onCreateChecklist={state.createChecklist}
       noteModalOpen={ui.noteModalOpen} legs={workspace?.legs ?? []} onCloseNoteModal={() => ui.setNoteModalOpen(false)} onCreateNote={state.createNote}
       bookingModalOpen={ui.bookingModalOpen} editingBooking={ui.editingBooking}
@@ -252,7 +252,7 @@ const AuthorWorkspaceApp: React.FC<{
             mapLegId={ui.mapLegId || workspace.legs[0]?.id || ''} onChangeMapLegId={ui.setMapLegId}
             mapDayId={ui.mapDayId || workspace.days[0]?.id || ''} onChangeMapDayId={ui.setMapDayId}
             onOpenNewTrip={() => ui.setTripModalOpen(true)} onOpenNewLeg={() => ui.setLegModalOpen(true)}
-            onOpenNewItem={(dayId) => ui.setItemModalDayId(dayId)} onOpenChronosSync={() => ui.setChronosModalOpen(true)}
+            onOpenNewItem={(target) => ui.setItemModalTarget(target)} onOpenChronosSync={() => ui.setChronosModalOpen(true)}
             onOpenTripSettings={() => ui.setTripSettingsModalOpen(true)}
             onOpenNewChecklist={() => ui.setChecklistModalOpen(true)} onOpenNewNote={() => ui.setNoteModalOpen(true)}
             onOpenNewBooking={() => { ui.setEditingBooking(null); ui.setBookingModalOpen(true) }}

@@ -76,6 +76,7 @@ export interface ItineraryItem {
   id: string
   trip_id: string
   day_id: string | null
+  leg_id: string | null
   title: string
   category: ItemCategory
   status: ItemStatus
@@ -566,6 +567,7 @@ export interface LegCreatePayload {
 
 export interface ItineraryItemCreatePayload {
   day_id?: string | null
+  leg_id?: string | null
   title: string
   category?: ItemCategory
   status?: ItemStatus
@@ -581,6 +583,7 @@ export interface ItineraryItemCreatePayload {
 
 export interface ItineraryItemUpdatePayload {
   day_id?: string | null
+  leg_id?: string | null
   title?: string
   category?: ItemCategory
   status?: ItemStatus

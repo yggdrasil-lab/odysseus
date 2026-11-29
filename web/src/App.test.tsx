@@ -192,6 +192,7 @@ function createSyntheticAdapter(
       id: 'item-1',
       trip_id: trip.id,
       day_id: 'day-1',
+      leg_id: null,
       title: 'Morning Harbor Ferry',
       category: 'transit',
       status: 'confirmed',
@@ -213,6 +214,7 @@ function createSyntheticAdapter(
       id: 'item-2',
       trip_id: trip.id,
       day_id: null,
+      leg_id: null,
       title: 'Lantern Market Dinner',
       category: 'food',
       status: 'idea',
@@ -471,7 +473,7 @@ function createSyntheticAdapter(
     },
     createItineraryItem: async (_tripId: string, payload: ItineraryItemCreatePayload) => {
       const created: ItineraryItem = {
-        id: `item-${items.length + 1}`, trip_id: trip.id, day_id: payload.day_id ?? null, title: payload.title,
+        id: `item-${items.length + 1}`, trip_id: trip.id, day_id: payload.day_id ?? null, leg_id: payload.leg_id ?? null, title: payload.title,
         category: payload.category ?? 'activity', status: payload.status ?? 'planned', start_local: payload.start_local ?? null,
         start_tz: payload.start_tz ?? null, end_local: payload.end_local ?? null, end_tz: payload.end_tz ?? null,
         start_utc: null, end_utc: null, place_label: payload.place_label ?? null, place_id: payload.place_id ?? null,

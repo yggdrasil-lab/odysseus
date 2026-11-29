@@ -22,7 +22,7 @@ export interface WorkspaceViewsProps {
   onChangeMapDayId: (dayId: string) => void
   onOpenNewTrip: () => void
   onOpenNewLeg: () => void
-  onOpenNewItem: (dayId: string | null) => void
+  onOpenNewItem: (target: { dayId: string | null; legId: string | null }) => void
   onOpenChronosSync: () => void
   onOpenTripSettings: () => void
   onOpenNewChecklist: () => void

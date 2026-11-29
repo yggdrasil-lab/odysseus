@@ -241,19 +241,80 @@ const ItemPlaceAndChronosFields: React.FC<{
   </>
 )
 
+const ItemScopeFields: React.FC<{
+  dayId: string
+  legId: string
+  days: Day[]
+  legs: Leg[]
+  onChangeDayId: (v: string) => void
+  onChangeLegId: (v: string) => void
+}> = ({ dayId, legId, days, legs, onChangeDayId, onChangeLegId }) => (
+  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+    <FormField label="Schedule Day" htmlFor="item-day">
+      <SelectInput
+        id="item-day"
+        variant="brand"
+        value={dayId}
+        onChange={(e) => onChangeDayId(e.target.value)}
+        options={[{ value: '', label: 'Unscheduled (Idea Backlog)' }, ...days.map((d) => ({ value: d.id, label: d.date }))]}
+      />
+    </FormField>
+    <FormField label="Link to Leg (optional)" htmlFor="item-leg">
+      <SelectInput
+        id="item-leg"
+        variant="brand"
+        value={legId}
+        onChange={(e) => onChangeLegId(e.target.value)}
+        options={[{ value: '', label: 'Whole Trip' }, ...legs.map((leg) => ({ value: leg.id, label: leg.name }))]}
+      />
+    </FormField>
+  </div>
+)
+
+function buildItemPayload(fields: {
+  dayId: string
+  legId: string
+  title: string
+  category: ItemCategory
+  itemStatus: ItemStatus
+  startLocal: string
+  startTz: string
+  defaultTimezone: string
+  placeId: string
+  placeLabel: string
+  syncToChronos: boolean
+}): ItineraryItemCreatePayload {
+  const normalized = fields.startLocal.trim()
+  return {
+    day_id: fields.dayId || null,
+    leg_id: fields.legId || null,
+    title: fields.title.trim(),
+    category: fields.category,
+    status: fields.itemStatus,
+    start_local: normalized ? (normalized.length === 16 ? `${normalized}:00` : normalized) : null,
+    start_tz: normalized ? fields.startTz.trim() || fields.defaultTimezone : null,
+    place_id: fields.placeId || null,
+    place_label: fields.placeLabel.trim() || null,
+    sync_to_chronos: Boolean(normalized) && fields.syncToChronos,
+  }
+}
+
 export const CreateItemModal: React.FC<{
   isOpen: boolean
   days: Day[]
+  legs?: Leg[]
   places?: Place[]
   defaultDayId: string | null
+  defaultLegId?: string | null
   defaultTimezone: string
   onClose: () => void
   onSubmit: (payload: ItineraryItemCreatePayload) => Promise<void>
-}> = ({ isOpen, days, places = [], defaultDayId, defaultTimezone, onClose, onSubmit }) => {
+}> = ({ isOpen, days, legs = [], places = [], defaultDayId, defaultLegId = null, defaultTimezone, onClose, onSubmit }) => {
   const [title, setTitle] = useState('')
   const [dayId, setDayId] = useState<string>(defaultDayId ?? '')
+  const [legId, setLegId] = useState<string>(defaultLegId ?? '')
   const [category, setCategory] = useState<ItemCategory>('activity')
-  const [itemStatus, setItemStatus] = useState<ItemStatus>('planned')
+  const [itemStatus, setItemStatus] = useState<ItemStatus>(defaultDayId === null ? 'idea' : 'planned')
   const [startLocal, setStartLocal] = useState('')
   const [startTz, setStartTz] = useState(defaultTimezone)
   const [placeId, setPlaceId] = useState('')
@@ -262,7 +323,11 @@ export const CreateItemModal: React.FC<{
   const [submitting, setSubmitting] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
-  useEffect(() => { setDayId(defaultDayId ?? ''); if (isOpen) { setErrorMessage(null); setSyncToChronos(false) } }, [defaultDayId, isOpen])
+  useEffect(() => {
+    setDayId(defaultDayId ?? '')
+    setLegId(defaultLegId ?? '')
+    if (isOpen) { setErrorMessage(null); setSyncToChronos(false); setItemStatus(defaultDayId === null ? 'idea' : 'planned') }
+  }, [defaultDayId, defaultLegId, isOpen])
   useEffect(() => { setStartTz(defaultTimezone) }, [defaultTimezone])
 
   const handleSave = async (event: React.FormEvent) => {
@@ -270,14 +335,7 @@ export const CreateItemModal: React.FC<{
     if (!title.trim()) return
     setSubmitting(true); setErrorMessage(null)
     try {
-      const normalized = startLocal.trim()
-      await onSubmit({
-        day_id: dayId || null, title: title.trim(), category, status: itemStatus,
-        start_local: normalized ? (normalized.length === 16 ? `${normalized}:00` : normalized) : null,
-        start_tz: normalized ? startTz.trim() || defaultTimezone : null,
-        place_id: placeId || null, place_label: placeLabel.trim() || null,
-        sync_to_chronos: Boolean(normalized) && syncToChronos,
-      })
+      await onSubmit(buildItemPayload({ dayId, legId, title, category, itemStatus, startLocal, startTz, defaultTimezone, placeId, placeLabel, syncToChronos }))
       setTitle(''); setStartLocal(''); setPlaceId(''); setPlaceLabel(''); setSyncToChronos(false); onClose()
     } catch (err: unknown) { setErrorMessage(extractModalError(err)) } finally { setSubmitting(false) }
   }
@@ -289,9 +347,7 @@ export const CreateItemModal: React.FC<{
         <FormField label="Activity Title" htmlFor="item-title" required>
           <TextInput id="item-title" variant="brand" required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Morning Harbor Ferry" />
         </FormField>
-        <FormField label="Schedule Day" htmlFor="item-day">
-          <SelectInput id="item-day" variant="brand" value={dayId} onChange={(e) => setDayId(e.target.value)} options={[{ value: '', label: 'Unscheduled (Idea Backlog)' }, ...days.map((d) => ({ value: d.id, label: d.date }))]} />
-        </FormField>
+        <ItemScopeFields dayId={dayId} legId={legId} days={days} legs={legs} onChangeDayId={setDayId} onChangeLegId={setLegId} />
         <ItemScheduleFields category={category} itemStatus={itemStatus} startLocal={startLocal} startTz={startTz} onChangeCategory={setCategory} onChangeStatus={setItemStatus} onChangeStartLocal={setStartLocal} onChangeStartTz={setStartTz} />
         <ItemPlaceAndChronosFields
           places={places} placeId={placeId} placeLabel={placeLabel} hasStartLocal={Boolean(startLocal.trim())} syncToChronos={syncToChronos}

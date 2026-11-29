@@ -52,7 +52,7 @@ interface WorkspaceModalsProps {
   legModalOpen: boolean
   onCloseLegModal: () => void
   onCreateLeg: (payload: LegCreatePayload) => Promise<void>
-  itemModalDayId: string | null | undefined
+  itemModalTarget: { dayId: string | null; legId: string | null } | null
   days: Day[]
   places: Place[]
   defaultTimezone: string
@@ -123,10 +123,12 @@ export const WorkspaceModals: React.FC<WorkspaceModalsProps> = (props) => (
     <CreateTripModal isOpen={props.tripModalOpen} onClose={props.onCloseTripModal} onSubmit={props.onCreateTrip} />
     <CreateLegModal isOpen={props.legModalOpen} onClose={props.onCloseLegModal} onSubmit={props.onCreateLeg} />
     <CreateItemModal
-      isOpen={props.itemModalDayId !== undefined}
+      isOpen={props.itemModalTarget !== null}
       days={props.days}
+      legs={props.legs}
       places={props.places}
-      defaultDayId={props.itemModalDayId ?? null}
+      defaultDayId={props.itemModalTarget?.dayId ?? null}
+      defaultLegId={props.itemModalTarget?.legId ?? null}
       defaultTimezone={props.defaultTimezone}
       onClose={props.onCloseItemModal}
       onSubmit={props.onCreateItem}

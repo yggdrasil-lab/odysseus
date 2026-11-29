@@ -12,6 +12,7 @@ from app.services.ownership import (
     reject_explicit_nulls,
     require_day_for_trip,
     require_itinerary_item_for_trip,
+    require_leg_for_trip,
     require_place_for_trip,
     require_trip,
 )
@@ -19,14 +20,20 @@ from app.services.ownership import (
 REQUIRED_ITEM_UPDATE_FIELDS = ("title", "category", "status", "sync_to_chronos", "sort_order")
 
 
-def list_itinerary_items(db: Session, trip_id: uuid.UUID) -> list[ItineraryItem]:
-    """List all scheduled and backlog itinerary items for a trip."""
+def list_itinerary_items(
+    db: Session,
+    trip_id: uuid.UUID,
+    leg_id: uuid.UUID | None = None,
+) -> list[ItineraryItem]:
+    """List scheduled and backlog itinerary items for a trip, optionally filtered by leg_id."""
     require_trip(db, trip_id)
+    stmt = select(ItineraryItem).where(ItineraryItem.trip_id == trip_id)
+    if leg_id is not None:
+        require_leg_for_trip(db, trip_id, leg_id)
+        stmt = stmt.where(ItineraryItem.leg_id == leg_id)
     return list(
         db.scalars(
-            select(ItineraryItem)
-            .where(ItineraryItem.trip_id == trip_id)
-            .order_by(ItineraryItem.sort_order, ItineraryItem.start_utc, ItineraryItem.created_at)
+            stmt.order_by(ItineraryItem.sort_order, ItineraryItem.start_utc, ItineraryItem.created_at)
         )
     )
 
@@ -40,6 +47,8 @@ def create_itinerary_item(
     require_trip(db, trip_id)
     if payload.day_id is not None:
         require_day_for_trip(db, trip_id, payload.day_id)
+    if payload.leg_id is not None:
+        require_leg_for_trip(db, trip_id, payload.leg_id)
     if payload.place_id is not None:
         require_place_for_trip(db, trip_id, payload.place_id)
 
@@ -75,6 +84,8 @@ def update_itinerary_item(
 
     if "day_id" in updates and updates["day_id"] is not None:
         require_day_for_trip(db, trip_id, updates["day_id"])
+    if "leg_id" in updates and updates["leg_id"] is not None:
+        require_leg_for_trip(db, trip_id, updates["leg_id"])
     if "place_id" in updates and updates["place_id"] is not None:
         require_place_for_trip(db, trip_id, updates["place_id"])
 
