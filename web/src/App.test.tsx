@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('maplibre-gl/dist/maplibre-gl.css', () => ({}))
@@ -32,6 +32,7 @@ vi.mock('pdfjs-dist', () => ({
 
 import * as pdfjsLib from 'pdfjs-dist'
 import { App } from './App'
+import { ChecklistsAndNotesSection } from './components/ChecklistsAndNotesSection'
 import { PdfViewerModal, resetSharedPdfWorker, withWorkerCacheBuster } from './components/PdfViewerModal'
 import { OdysseusApiError, type OdysseusApiAdapter } from './api/client'
 import { InMemoryOfflineStorageAdapter } from './offline/storage'
@@ -1631,5 +1632,175 @@ describe('Ticket 11 Immich Photo Strip & One-Way Markdown Export', () => {
       fetchSpy.mockRestore()
       resetSharedPdfWorker()
     }
+  })
+
+  it('orders Bookings Hub cards chronologically by earliest segment with segment-less bookings last', async () => {
+    const unscheduled: Booking = {
+      id: 'book-unscheduled',
+      trip_id: 'trip-1',
+      booking_type: 'insurance',
+      status: 'confirmed',
+      title: 'Horizon Travel Policy',
+      provider: 'Horizon Guard',
+      confirmation_code: 'HG-100',
+      quoted_cost: '95.00',
+      quoted_currency: 'NZD',
+      source_reference: null,
+      source_email_message_id: null,
+      notes: null,
+      sort_order: 0,
+      segments: [],
+      created_at: '2026-11-28T01:00:00Z',
+      updated_at: '2026-11-28T01:00:00Z',
+    }
+    const earlierLodging: Booking = {
+      id: 'book-lodging-early',
+      trip_id: 'trip-1',
+      booking_type: 'lodging',
+      status: 'confirmed',
+      title: 'Harbor View Hotel',
+      provider: 'Harbor View Hotel',
+      confirmation_code: 'HV-500',
+      quoted_cost: '540.00',
+      quoted_currency: 'NZD',
+      source_reference: null,
+      source_email_message_id: null,
+      notes: null,
+      sort_order: 2,
+      segments: [
+        {
+          id: 'seg-lodging-early',
+          booking_id: 'book-lodging-early',
+          segment_order: 0,
+          carrier: 'Harbor View Hotel',
+          flight_or_service_number: null,
+          origin_label: 'Harbor View Check-in',
+          origin_code: null,
+          destination_label: 'Harbor View Check-out',
+          destination_code: null,
+          departure_local: '2027-01-11T15:00:00',
+          departure_tz: 'Pacific/Auckland',
+          arrival_local: '2027-01-12T11:00:00',
+          arrival_tz: 'Pacific/Auckland',
+          departure_utc: '2027-01-11T02:00:00Z',
+          arrival_utc: '2027-01-11T22:00:00Z',
+          seat_or_cabin: null,
+          terminal_gate: null,
+          notes: null,
+          day_offset: 1,
+          projected_arrival_date: '2027-01-12',
+          created_at: '',
+          updated_at: '',
+        },
+      ],
+      created_at: '2026-11-29T05:00:00Z',
+      updated_at: '2026-11-29T05:00:00Z',
+    }
+
+    const adapter = createSyntheticAdapter({ extraBookings: [unscheduled, earlierLodging] })
+    render(<App adapter={adapter} offlineStorage={new InMemoryOfflineStorageAdapter()} />)
+
+    await screen.findAllByRole('heading', { name: 'Pacific Explorer' })
+
+    const bookingsSection = document.getElementById('section-bookings')
+    expect(bookingsSection).not.toBeNull()
+    const cardIds = Array.from(
+      bookingsSection!.querySelectorAll('[data-testid^="booking-card-"]'),
+    ).map((el) => el.getAttribute('data-testid'))
+    expect(cardIds).toEqual([
+      'booking-card-book-lodging-early',
+      'booking-card-book-1',
+      'booking-card-book-unscheduled',
+    ])
+  })
+
+  it('renders mobile-readable checklist items with wrapped label, note, due date, and linked leg pill', () => {
+    const leg: Leg = {
+      id: 'leg-harbor',
+      trip_id: 'trip-1',
+      name: 'Harbor City Coastal Loop',
+      primary_city: 'Harbor City',
+      country_code: 'NZ',
+      base_timezone: 'Pacific/Auckland',
+      start_date: '2027-01-10',
+      end_date: '2027-01-12',
+      color: '#38bdf8',
+      sort_order: 0,
+      notes: null,
+      created_at: '',
+      updated_at: '',
+    }
+    const checklist: Checklist = {
+      id: 'chk-mobile',
+      trip_id: 'trip-1',
+      title: 'Carry-on Essentials and Regional Transit Documents',
+      list_type: 'packing',
+      sort_order: 0,
+      items: [
+        {
+          id: 'chki-mobile-1',
+          checklist_id: 'chk-mobile',
+          leg_id: leg.id,
+          label: 'Passport, regional transit card, and waterproof travel pouch for harbor ferry',
+          is_completed: false,
+          due_date: '2027-01-10',
+          note: 'Keep digital backup scan offline and pack universal USB-C adapter.',
+          sort_order: 0,
+          created_at: '',
+          updated_at: '',
+        },
+      ],
+      created_at: '',
+      updated_at: '',
+    }
+    const note: TravelNote = {
+      id: 'note-mobile',
+      trip_id: 'trip-1',
+      leg_id: leg.id,
+      day_id: null,
+      title: 'Ferry Terminal Reference',
+      body: 'Schedule link: https://transit.example.test/schedules/harbor-city-express-ferry-timetable-2027',
+      is_private: false,
+      sort_order: 0,
+      created_at: '',
+      updated_at: '',
+    }
+
+    render(
+      <ChecklistsAndNotesSection
+        checklists={[checklist]}
+        notes={[note]}
+        legs={[leg]}
+        onOpenNewChecklist={vi.fn()}
+        onAddChecklistItem={vi.fn(async () => {})}
+        onToggleChecklistItem={vi.fn(async () => {})}
+        onDeleteChecklistItem={vi.fn(async () => {})}
+        onOpenNewNote={vi.fn()}
+        onDeleteNote={vi.fn(async () => {})}
+      />,
+    )
+
+    const titleEl = screen.getByRole('heading', { name: checklist.title })
+    expect(titleEl).not.toHaveClass('truncate')
+    expect(titleEl).toHaveClass('break-words', 'leading-snug')
+
+    const labelEl = screen.getByText(checklist.items[0].label)
+    expect(labelEl).not.toHaveClass('truncate')
+    expect(labelEl).toHaveClass('break-words', 'whitespace-normal')
+
+    const itemNoteEl = screen.getByText('Keep digital backup scan offline and pack universal USB-C adapter.')
+    expect(itemNoteEl).toBeInTheDocument()
+    expect(itemNoteEl).toHaveClass('break-words')
+
+    const dueEl = screen.getByText('Due 2027-01-10')
+    expect(dueEl).toBeInTheDocument()
+
+    const legPill = within(screen.getByTestId('checklist-chk-mobile')).getByText('Harbor City Coastal Loop')
+    expect(legPill).toBeInTheDocument()
+    expect(legPill).not.toHaveClass('shrink-0')
+    expect(legPill.parentElement).toHaveClass('flex-wrap')
+
+    const noteBodyEl = screen.getByText(note.body)
+    expect(noteBodyEl).toHaveClass('break-words')
   })
 })

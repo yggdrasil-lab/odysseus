@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { ItineraryItem, Leg } from '../types'
+import type { Booking, BookingSegment, ItineraryItem, Leg } from '../types'
 import {
   extractLocalDate,
   extractWallClockHHMM,
@@ -8,6 +8,7 @@ import {
   formatEventLocalTimeLabel,
   formatSegmentWallClock,
   legsCoveringDate,
+  sortBookingsChronologically,
 } from './time'
 
 function makeItem(overrides: Partial<ItineraryItem>): ItineraryItem {
@@ -102,5 +103,79 @@ describe('wall-clock time formatting', () => {
   it('extracts wall-clock local date and segment time without browser drift', () => {
     expect(extractLocalDate('2027-01-12T22:15:00')).toBe('2027-01-12')
     expect(formatSegmentWallClock('2027-01-12T22:15:00', '2027-01-12T09:15:00Z', 'Pacific/Auckland')).toContain('22:15')
+  })
+
+  it('sorts bookings chronologically by earliest segment departure and places segment-less last', () => {
+    const makeSegment = (id: string, bookingId: string, departureUtc: string, departureLocal: string): BookingSegment => ({
+      id,
+      booking_id: bookingId,
+      segment_order: 0,
+      carrier: 'Skyline Air',
+      flight_or_service_number: null,
+      origin_label: 'Harbor City',
+      origin_code: null,
+      destination_label: 'Island Coast',
+      destination_code: null,
+      departure_local: departureLocal,
+      departure_tz: 'UTC',
+      arrival_local: departureLocal,
+      arrival_tz: 'UTC',
+      departure_utc: departureUtc,
+      arrival_utc: departureUtc,
+      seat_or_cabin: null,
+      terminal_gate: null,
+      notes: null,
+      day_offset: 0,
+      projected_arrival_date: null,
+      created_at: '',
+      updated_at: '',
+    })
+
+    const makeBooking = (overrides: Partial<Booking>): Booking => ({
+      id: 'b-default',
+      trip_id: 'trip-1',
+      booking_type: 'flight',
+      status: 'confirmed',
+      title: 'Default Booking',
+      provider: null,
+      confirmation_code: null,
+      quoted_cost: null,
+      quoted_currency: null,
+      source_reference: null,
+      source_email_message_id: null,
+      notes: null,
+      sort_order: 0,
+      segments: [],
+      created_at: '2026-11-01T00:00:00Z',
+      updated_at: '2026-11-01T00:00:00Z',
+      ...overrides,
+    })
+
+    const segmentLess = makeBooking({
+      id: 'b-unscheduled',
+      booking_type: 'insurance',
+      title: 'Horizon Travel Policy',
+      sort_order: 0,
+      created_at: '2026-11-01T00:00:00Z',
+    })
+    const laterFlight = makeBooking({
+      id: 'b-flight-later',
+      booking_type: 'flight',
+      title: 'Skyline Air SA200',
+      sort_order: 0,
+      created_at: '2026-11-02T00:00:00Z',
+      segments: [makeSegment('seg-f', 'b-flight-later', '2026-12-08T10:00:00Z', '2026-12-08T10:00:00')],
+    })
+    const earlierLodging = makeBooking({
+      id: 'b-lodging-early',
+      booking_type: 'lodging',
+      title: 'Harbor View Hotel',
+      sort_order: 5,
+      created_at: '2026-11-10T00:00:00Z',
+      segments: [makeSegment('seg-l', 'b-lodging-early', '2026-12-05T06:00:00Z', '2026-12-05T15:00:00')],
+    })
+
+    const sorted = sortBookingsChronologically([segmentLess, laterFlight, earlierLodging])
+    expect(sorted.map((b) => b.id)).toEqual(['b-lodging-early', 'b-flight-later', 'b-unscheduled'])
   })
 })

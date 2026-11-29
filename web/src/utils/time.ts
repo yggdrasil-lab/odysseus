@@ -1,4 +1,4 @@
-import type { ItineraryItem, Leg } from '../types'
+import type { BookingSegment, ItineraryItem, Leg } from '../types'
 
 /**
  * Extract wall-clock HH:MM directly from a naive ISO timestamp string without
@@ -92,4 +92,54 @@ export function formatSegmentWallClock(
   const hm = extractWallClockHHMM(localIso) ?? localIso
   const tzCode = formatEventTimezoneCode(utcIso, ianaTimezone)
   return tzCode ? `${hm} ${tzCode}` : hm
+}
+
+type ChronologicalSortableBooking = {
+  id: string
+  sort_order: number
+  segments: BookingSegment[]
+  created_at?: string
+}
+
+function parseSegmentTimestampMs(segment: BookingSegment): number {
+  const utcMs = segment.departure_utc ? Date.parse(segment.departure_utc) : Number.NaN
+  if (!Number.isNaN(utcMs)) return utcMs
+  return segment.departure_local ? Date.parse(segment.departure_local) : Number.NaN
+}
+
+function earliestBookingDepartureMs(booking: ChronologicalSortableBooking): number {
+  if (booking.segments.length === 0) return Number.POSITIVE_INFINITY
+  let earliest = Number.POSITIVE_INFINITY
+  for (const segment of booking.segments) {
+    const ts = parseSegmentTimestampMs(segment)
+    if (!Number.isNaN(ts) && ts < earliest) earliest = ts
+  }
+  return earliest
+}
+
+/**
+ * Order bookings chronologically by earliest segment departure timestamp,
+ * placing segment-less bookings last and breaking ties by sort_order, created_at, and id.
+ */
+export function sortBookingsChronologically<T extends ChronologicalSortableBooking>(
+  bookings: readonly T[],
+): T[] {
+  return [...bookings].sort((a, b) => {
+    const aHasSegments = a.segments.length > 0 ? 0 : 1
+    const bHasSegments = b.segments.length > 0 ? 0 : 1
+    if (aHasSegments !== bHasSegments) return aHasSegments - bHasSegments
+
+    const aTime = earliestBookingDepartureMs(a)
+    const bTime = earliestBookingDepartureMs(b)
+    if (aTime !== bTime) return aTime - bTime
+
+    if (a.sort_order !== b.sort_order) return a.sort_order - b.sort_order
+
+    const aCreated = a.created_at ?? ''
+    const bCreated = b.created_at ?? ''
+    if (aCreated !== bCreated) return aCreated < bCreated ? -1 : 1
+
+    if (a.id !== b.id) return a.id < b.id ? -1 : 1
+    return 0
+  })
 }

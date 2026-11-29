@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.domain.bookings import (
     compute_segment_utc_bounds,
+    sort_bookings_chronologically,
     validate_booking_status,
     validate_booking_type,
 )
@@ -44,9 +45,9 @@ def _build_segment(payload: BookingSegmentCreate) -> BookingSegment:
 
 
 def list_bookings(db: Session, trip_id: uuid.UUID) -> list[Booking]:
-    """List bookings with ordered segments for a trip."""
+    """List bookings ordered chronologically by earliest segment departure."""
     require_trip(db, trip_id)
-    return list(
+    bookings = list(
         db.scalars(
             select(Booking)
             .where(Booking.trip_id == trip_id)
@@ -54,6 +55,7 @@ def list_bookings(db: Session, trip_id: uuid.UUID) -> list[Booking]:
             .order_by(Booking.sort_order, Booking.created_at)
         )
     )
+    return sort_bookings_chronologically(bookings)
 
 
 def create_booking(db: Session, trip_id: uuid.UUID, payload: BookingCreate) -> Booking:

@@ -27,6 +27,28 @@ interface ChecklistsAndNotesSectionProps {
   onDeleteNote: (noteId: string) => Promise<void>
 }
 
+const ChecklistItemMetaPills: React.FC<{
+  linkedLeg?: Leg
+  dueDate: string | null
+}> = ({ linkedLeg, dueDate }) => {
+  const trimmedDue = dueDate?.trim()
+  if (!linkedLeg && !trimmedDue) return null
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+      {linkedLeg && (
+        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-background border border-border text-muted break-words">
+          {linkedLeg.name}
+        </span>
+      )}
+      {trimmedDue && (
+        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-background border border-border text-muted">
+          Due {trimmedDue}
+        </span>
+      )}
+    </div>
+  )
+}
+
 const ChecklistItemRow: React.FC<{
   checklistId: string
   item: ChecklistItem
@@ -35,44 +57,52 @@ const ChecklistItemRow: React.FC<{
   companionMode: boolean
   onToggleItem: (checklistId: string, item: ChecklistItem) => Promise<void>
   onDeleteItem: (checklistId: string, itemId: string) => Promise<void>
-}> = ({ checklistId, item, linkedLeg, readOnly, companionMode, onToggleItem, onDeleteItem }) => (
-  <div className="flex items-center justify-between gap-2 rounded-lg bg-card/70 border border-border/60 px-2.5 py-1.5">
-    <button
-      type="button"
-      disabled={readOnly}
-      onClick={() => void onToggleItem(checklistId, item)}
-      className="flex items-center gap-2.5 text-left flex-1 min-h-[44px] min-w-0 disabled:opacity-60"
-      aria-label={`Toggle ${item.label}`}
-    >
-      <span
-        className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
-          item.is_completed ? 'bg-accent border-accent text-accent-fg' : 'border-border bg-background'
-        }`}
-      >
-        {item.is_completed && <Check className="w-3.5 h-3.5" />}
-      </span>
-      <span className={`text-xs truncate ${item.is_completed ? 'line-through text-muted' : 'text-foreground'}`}>
-        {item.label}
-      </span>
-      {linkedLeg && (
-        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-background border border-border text-muted shrink-0">
-          {linkedLeg.name}
-        </span>
-      )}
-    </button>
-    {!companionMode && (
-      <Button
-        variant="ghost"
-        size="xs"
+}> = ({ checklistId, item, linkedLeg, readOnly, companionMode, onToggleItem, onDeleteItem }) => {
+  const noteText = item.note?.trim()
+  return (
+    <div className="flex items-start justify-between gap-2 rounded-lg bg-card/70 border border-border/60 px-2.5 py-2">
+      <button
+        type="button"
         disabled={readOnly}
-        aria-label={`Remove ${item.label}`}
-        className="min-h-[44px]"
-        icon={<Trash2 className="w-3.5 h-3.5 text-rose-400" />}
-        onClick={() => void onDeleteItem(checklistId, item.id)}
-      />
-    )}
-  </div>
-)
+        onClick={() => void onToggleItem(checklistId, item)}
+        className="flex items-start gap-2.5 text-left flex-1 min-h-[44px] min-w-0 disabled:opacity-60"
+        aria-label={`Toggle ${item.label}`}
+      >
+        <span
+          className={`mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+            item.is_completed ? 'bg-accent border-accent text-accent-fg' : 'border-border bg-background'
+          }`}
+        >
+          {item.is_completed && <Check className="w-3.5 h-3.5" />}
+        </span>
+        <div className="flex-1 min-w-0 space-y-1">
+          <span
+            className={`block text-xs leading-snug break-words whitespace-normal ${
+              item.is_completed ? 'line-through text-muted' : 'text-foreground'
+            }`}
+          >
+            {item.label}
+          </span>
+          {noteText && (
+            <p className="text-[11px] text-muted leading-snug whitespace-pre-wrap break-words">{noteText}</p>
+          )}
+          <ChecklistItemMetaPills linkedLeg={linkedLeg} dueDate={item.due_date} />
+        </div>
+      </button>
+      {!companionMode && (
+        <Button
+          variant="ghost"
+          size="xs"
+          disabled={readOnly}
+          aria-label={`Remove ${item.label}`}
+          className="min-h-[44px] shrink-0"
+          icon={<Trash2 className="w-3.5 h-3.5 text-rose-400" />}
+          onClick={() => void onDeleteItem(checklistId, item.id)}
+        />
+      )}
+    </div>
+  )
+}
 
 const ChecklistCard: React.FC<{
   checklist: Checklist
@@ -100,12 +130,12 @@ const ChecklistCard: React.FC<{
       data-testid={`checklist-${checklist.id}`}
       className="rounded-ui-control bg-background/60 border border-border/80 p-3.5 space-y-3"
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <h4 className="text-sm font-bold text-foreground truncate">{checklist.title}</h4>
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <h4 className="text-sm font-bold text-foreground break-words leading-snug">{checklist.title}</h4>
           <StatusBadge label={checklist.list_type} variant="info" size="xs" showDot={false} />
         </div>
-        <span className="text-xs font-mono text-muted">
+        <span className="text-xs font-mono text-muted shrink-0">
           {completedCount}/{checklist.items.length}
         </span>
       </div>
@@ -177,7 +207,7 @@ const TravelNoteArticle: React.FC<{
         />
       )}
     </div>
-    <p className="text-xs text-slate-300 whitespace-pre-wrap leading-relaxed">{note.body}</p>
+    <p className="text-xs text-slate-300 whitespace-pre-wrap break-words leading-relaxed">{note.body}</p>
   </article>
 )
 

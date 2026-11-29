@@ -231,7 +231,7 @@ describe('LegBacklogCard and timeline anchoring', () => {
     fireEvent.change(select, { target: { value: 'day-2' } })
     await waitFor(() => expect(onMoveItemDay).toHaveBeenCalledWith('b-1', 'day-2'))
 
-    fireEvent.click(within(cardB).getByRole('button', { name: /\+ Add idea/i }))
+    fireEvent.click(within(cardB).getByRole('button', { name: /^Add idea$/i }))
     expect(onOpenNewItem).toHaveBeenCalledWith({ dayId: null, legId: 'leg-b' })
   })
 
@@ -261,7 +261,7 @@ describe('LegBacklogCard and timeline anchoring', () => {
 
     const cardA = screen.getByTestId('leg-backlog-card-leg-a')
     expect(within(cardA).getByText('Sunset Walk')).toBeInTheDocument()
-    expect(within(cardA).queryByRole('button', { name: /\+ Add idea/i })).not.toBeInTheDocument()
+    expect(within(cardA).queryByRole('button', { name: /^Add idea$/i })).not.toBeInTheDocument()
     expect(within(cardA).queryByLabelText('Schedule Sunset Walk to day')).not.toBeInTheDocument()
     expect(within(cardA).queryByLabelText('Delete Sunset Walk')).not.toBeInTheDocument()
   })

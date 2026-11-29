@@ -1263,3 +1263,73 @@ def test_manual_inbound_booking_merge_and_error_guards(
     with session_factory() as db:
         assert db.get(Booking, uuid.UUID(draft_a_id)) is None
         assert len(list(db.scalars(select(Attachment).where(Attachment.trip_id == uuid.UUID(trip_id))))) == 2
+
+
+def _make_jq_segment(segment_order: int, flight_number: str) -> ExtractedSegment:
+    return ExtractedSegment(
+        segment_order=segment_order,
+        carrier="Jetstar",
+        flight_or_service_number=flight_number,
+        origin_label="Singapore",
+        origin_code="SIN",
+        destination_label="Auckland",
+        destination_code="AKL",
+        departure_local=datetime(2027, 6, 10, 21, 5),
+        departure_tz="Asia/Singapore",
+        arrival_local=datetime(2027, 6, 11, 10, 45),
+        arrival_tz="Pacific/Auckland",
+    )
+
+
+class _CompactFlightExtractor:
+    def extract(self, _payload: object, _pdf_texts: object) -> ExtractedBookingResult:
+        return ExtractedBookingResult(
+            provider="Jetstar",
+            confirmation_code="LPT1XG",
+            booking_type="flight",
+            segments=(_make_jq_segment(0, "JQ100"), _make_jq_segment(1, "JQ-100")),
+        )
+
+
+def test_auto_merge_deduplicates_segment_numbers_ignoring_spaces_and_hyphens(
+    env: tuple[TestClient, sessionmaker[Session]],
+) -> None:
+    """Verify auto-merge deduplicates segments whose service numbers differ only by spaces or hyphens."""
+    client, _ = env
+    client.app.dependency_overrides[get_booking_extractor] = lambda: _CompactFlightExtractor()
+    trip_id = str(_create_trip(client, title="Return Leg", start_date="2027-06-09", end_date="2027-06-12")["id"])
+    created = client.post(
+        f"/trips/{trip_id}/bookings",
+        json={
+            "booking_type": "flight",
+            "status": "confirmed",
+            "title": "Jetstar SIN-AKL",
+            "provider": "Jetstar",
+            "confirmation_code": "LPT1XG",
+            "segments": [{
+                "segment_order": 0, "carrier": "Jetstar", "flight_or_service_number": "JQ 100",
+                "origin_label": "Singapore", "origin_code": "SIN",
+                "destination_label": "Auckland", "destination_code": "AKL",
+                "departure_local": "2027-06-10T21:05:00", "departure_tz": "Asia/Singapore",
+                "arrival_local": "2027-06-11T10:45:00", "arrival_tz": "Pacific/Auckland",
+            }],
+        },
+    ).json()
+
+    merge_resp = client.post(
+        "/integrations/email",
+        json={
+            "email_id": "41",
+            "message_id": "<jq100-dedup@jetstar.example>",
+            "subject": "Jetstar Itinerary LPT1XG",
+            "text_body": "Flight JQ100 SIN to AKL",
+        },
+        headers=_auth_headers(),
+    )
+    assert merge_resp.status_code == 200, merge_resp.text
+    assert merge_resp.json()["merged"] is True
+    assert merge_resp.json()["booking_id"] == created["id"]
+
+    workspace = client.get(f"/trips/{trip_id}/workspace").json()
+    assert len(workspace["bookings"]) == 1
+    assert [seg["flight_or_service_number"] for seg in workspace["bookings"][0]["segments"]] == ["JQ 100"]

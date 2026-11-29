@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from datetime import date, datetime
 from decimal import Decimal
+import re
 from typing import Any
 import uuid
 
@@ -225,7 +226,7 @@ def _segment_dedup_key(
     destination_code: str | None,
 ) -> tuple[str, date, str, str]:
     return (
-        (flight_or_service_number or "").strip().upper(),
+        re.sub(r"[\s-]+", "", flight_or_service_number or "").upper(),
         departure_local.date(),
         (origin_code or "").strip().upper(),
         (destination_code or "").strip().upper(),

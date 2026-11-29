@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, defer, selectinload
 
+from app.domain.bookings import sort_bookings_chronologically
 from app.domain.chronos import validate_chronos_sync_eligibility
 from app.domain.errors import DomainConflictError
 from app.domain.timezones import validate_iana_timezone, validate_slug, validate_trip_dates
@@ -121,12 +122,14 @@ def _load_trip_logistics(
     db: Session,
     trip_id: uuid.UUID,
 ) -> tuple[list[Booking], list[Attachment], list[Place], list[RouteEstimate], list[MapPack]]:
-    bookings = list(
-        db.scalars(
-            select(Booking)
-            .where(Booking.trip_id == trip_id)
-            .options(selectinload(Booking.segments))
-            .order_by(Booking.sort_order, Booking.created_at)
+    bookings = sort_bookings_chronologically(
+        list(
+            db.scalars(
+                select(Booking)
+                .where(Booking.trip_id == trip_id)
+                .options(selectinload(Booking.segments))
+                .order_by(Booking.sort_order, Booking.created_at)
+            )
         )
     )
     attachments = list(

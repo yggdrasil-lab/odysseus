@@ -167,7 +167,7 @@ const LegBacklogHeader: React.FC<{
         icon={<Plus className="w-3.5 h-3.5" />}
         onClick={onAddIdea}
       >
-        + Add idea
+        Add idea
       </Button>
     )}
   </div>
