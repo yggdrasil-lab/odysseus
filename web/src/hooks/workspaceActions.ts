@@ -1,10 +1,12 @@
 import type { OdysseusApiAdapter } from '../api/client'
 import type {
+  AssignBookingPayload,
   BookingCreatePayload,
   BookingUpdatePayload,
   ChecklistCreatePayload,
   ChecklistItem,
   ChecklistItemCreatePayload,
+  InboundBookingMergePayload,
   ItineraryItemCreatePayload,
   ItineraryItemUpdatePayload,
   LegCreatePayload,
@@ -71,5 +73,23 @@ export function buildWorkspaceActions(helpers: ActionHelpers) {
   return {
     ...buildCoreActions(helpers),
     ...buildBookingsAndPlacesActions(helpers),
+  }
+}
+
+export function buildInboundWorkspaceActions(helpers: {
+  adapter: OdysseusApiAdapter
+  runInboundAction: (fn: () => Promise<void>) => Promise<void>
+}) {
+  return {
+    assignUnassignedBooking: (bookingId: string, payload: AssignBookingPayload) =>
+      helpers.runInboundAction(() =>
+        helpers.adapter.assignUnassignedBooking(bookingId, payload).then(() => undefined),
+      ),
+    mergeInboundBooking: (bookingId: string, payload: InboundBookingMergePayload) =>
+      helpers.runInboundAction(() =>
+        helpers.adapter.mergeInboundBooking(bookingId, payload).then(() => undefined),
+      ),
+    deleteUnassignedBooking: (bookingId: string) =>
+      helpers.runInboundAction(() => helpers.adapter.deleteUnassignedBooking(bookingId)),
   }
 }

@@ -51,6 +51,10 @@ services:
       - ODYSSEUS_MCP_TOKEN_FILE=/run/secrets/odysseus_mcp_token
       - ODYSSEUS_INTEGRATION_TOKEN_FILE=/run/secrets/odysseus_integration_token
       - IMMICH_API_KEY_FILE=/run/secrets/immich_api_key
+      - ODYSSEUS_MUNINN_API_BASE=${ODYSSEUS_MUNINN_API_BASE}
+      - ODYSSEUS_MUNINN_MODEL=${ODYSSEUS_MUNINN_MODEL}
+      - ODYSSEUS_MUNINN_TIMEOUT_SECONDS=${ODYSSEUS_MUNINN_TIMEOUT_SECONDS}
+      - ODYSSEUS_MUNINN_API_KEY_FILE=/run/secrets/odysseus_muninn_api_key
       - ODYSSEUS_ENVIRONMENT=production
       - PLUTUS_API_URL=${PLUTUS_API_URL}
       - CHRONOS_API_URL=${CHRONOS_API_URL}
@@ -65,6 +69,7 @@ services:
       - odysseus_mcp_token
       - odysseus_integration_token
       - immich_api_key
+      - odysseus_muninn_api_key
     networks:
       - aether-net
     labels:
@@ -178,6 +183,9 @@ secrets:
   immich_api_key:
     external: true
     name: ${IMMICH_API_KEY_NAME}
+  odysseus_muninn_api_key:
+    external: true
+    name: ${ODYSSEUS_MUNINN_API_KEY_NAME}
 
 networks:
   aether-net:

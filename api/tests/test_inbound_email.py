@@ -2,7 +2,11 @@
 
 import base64
 from collections.abc import Generator
+from datetime import datetime, timezone
+from decimal import Decimal
+import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import uuid
@@ -10,15 +14,27 @@ import uuid
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
+import httpx
 import pytest
 from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
 from app.db import get_db
-from app.domain.email_ingestion import classify_booking_type
+from app.dependencies import get_booking_extractor
+from app.domain.email_ingestion import (
+    classify_booking_type,
+    extract_provider,
+    extract_quoted_cost,
+)
 from app.main import create_app
 from app.models import Attachment, Booking
+from app.services.booking_extractor import (
+    BookingExtractionError,
+    ExtractedBookingResult,
+    ExtractedSegment,
+    MuninnBookingExtractorAdapter,
+)
 
 API_DIR = Path(__file__).resolve().parents[1]
 INTEGRATION_TOKEN = "test-iris-odysseus-secret-token"
@@ -403,6 +419,7 @@ def test_unmatched_email_oversized_skip_and_unassigned_inbox_assign_and_delete(
     assert len(workspace["attachments"]) == 1
     assert workspace["attachments"][0]["trip_id"] == trip_id
 
+    ferry_pdf = _build_minimal_pdf("Cook Strait Ferry Boarding Pass FERRY01")
     second_ingest = client.post(
         "/integrations/email",
         json={
@@ -414,7 +431,7 @@ def test_unmatched_email_oversized_skip_and_unassigned_inbox_assign_and_delete(
                 {
                     "filename": "ferry-pass.pdf",
                     "content_type": "application/pdf",
-                    "content_base64": base64.b64encode(valid_pdf).decode("ascii"),
+                    "content_base64": base64.b64encode(ferry_pdf).decode("ascii"),
                 }
             ],
         },
@@ -515,15 +532,16 @@ def test_inbound_email_id_integer_coercion_and_validation(
         ("iris-str-42", "<str-42@airline.example.com>", "iris-str-42"),
         (None, "<none-id@airline.example.com>", None),
     ]
-    for email_id, message_id, expected_ref in cases:
+    for idx, (email_id, message_id, expected_ref) in enumerate(cases, start=1):
+        code = f"ABC10{idx}"
         resp = client.post(
             "/integrations/email",
             json={
                 "email_id": email_id,
                 "message_id": message_id,
                 "from_address": "flight@airline.example.com",
-                "subject": "Flight Confirmation ABC123",
-                "text_body": "Itinerary confirmation ABC123.",
+                "subject": f"Flight Confirmation {code}",
+                "text_body": f"Itinerary confirmation {code}.",
             },
             headers=_auth_headers(),
         )
@@ -624,3 +642,624 @@ def test_inbound_email_flight_with_insurance_footer_persists_flight_booking(
             booking = db.get(Booking, booking_id)
             assert booking is not None
             assert booking.booking_type == expected_type
+
+
+def test_alembic_0009_dedup_indexes_downgrade_and_upgrade_cycle(
+    alembic_cfg: Config,
+    db_session_factory: sessionmaker[Session],
+) -> None:
+    """Verify 0009_booking_dedup_indexes downgrades to 0008 and upgrades back cleanly."""
+    command.downgrade(alembic_cfg, "0008_itinerary_item_leg_id")
+    engine = db_session_factory.kw["bind"]
+    inspector = inspect(engine)
+    booking_indexes = {idx["name"] for idx in inspector.get_indexes("bookings")}
+    att_indexes = {idx["name"] for idx in inspector.get_indexes("attachments")}
+    assert "ix_bookings_confirmation_code" not in booking_indexes
+    assert "ix_attachments_sha256" not in att_indexes
+
+    command.upgrade(alembic_cfg, "head")
+    inspector = inspect(engine)
+    booking_indexes = {idx["name"] for idx in inspector.get_indexes("bookings")}
+    att_indexes = {idx["name"] for idx in inspector.get_indexes("attachments")}
+    assert "ix_bookings_confirmation_code" in booking_indexes
+    assert "ix_attachments_sha256" in att_indexes
+
+
+def test_production_settings_require_muninn_configuration() -> None:
+    """Verify production Settings fail loud when Muninn config or secret file is absent."""
+    with pytest.raises(ValueError, match="ODYSSEUS_MUNINN_API_BASE"):
+        Settings(
+            environment="production",
+            db_password="db-secret",
+            mcp_token="mcp-secret",
+            integration_token="int-secret",
+            immich_api_key="immich-secret",
+            plutus_api_url="http://plutus-api:8000",
+            chronos_api_url="http://chronos-api:8000",
+            immich_api_url="http://immich-server:2283",
+            domain_name="odysseus.example.test",
+            muninn_api_base="",
+            muninn_api_key="muninn-secret",
+        )
+
+
+def test_deterministic_provider_and_nonzero_cost_and_16k_line_break_retention(
+    env: tuple[TestClient, sessionmaker[Session]],
+) -> None:
+    """Verify forwarded personal From: is ignored, $0.00 balance skipped, and 16k newlines preserved."""
+    client, session_factory = env
+    assert extract_provider("Alex Tan <alex@gmail.com>", "Fwd: Skyline Air E-Ticket", "Flight SA101") == "Skyline Air"
+    assert extract_provider("Alex Tan <alex@gmail.com>", "Fwd: Tour Receipt", "Meet at pier 2.") is None
+    assert extract_quoted_cost("Balance due: NZD 0.00\nChange fee: NZD 0.00\nTotal paid: NZD 642.50") == (
+        Decimal("642.50"),
+        "NZD",
+    )
+
+    long_lines = "\n".join(f"Segment line {idx:03d}: AKL -> WLG" for idx in range(500))
+    assert len(long_lines) > 12000
+    resp = client.post(
+        "/integrations/email",
+        json={
+            "email_id": "iris-email-long-1",
+            "message_id": "<long-1@skyline.example>",
+            "from_address": "Alex Tan <alex@gmail.com>",
+            "subject": "Fwd: Skyline Air Confirmation ABC123",
+            "text_body": (
+                "Booking Ref: ABC123\n"
+                "Balance due: PHP 0.00\n"
+                "Total paid: PHP 12500.00\n"
+                f"{long_lines}"
+            ),
+        },
+        headers=_auth_headers(),
+    )
+    assert resp.status_code == 201, resp.text
+    booking_id = uuid.UUID(resp.json()["booking_id"])
+    with session_factory() as db:
+        booking = db.get(Booking, booking_id)
+        assert booking is not None
+        assert booking.provider == "Skyline Air"
+        assert booking.quoted_cost == Decimal("12500.00")
+        assert booking.quoted_currency == "PHP"
+        payload = booking.raw_email_payload or {}
+        body_text = payload.get("body_text") or ""
+        assert "\n" in body_text
+        assert len(body_text) > 2000
+        assert len(body_text) <= 16000
+
+    html_resp = client.post(
+        "/integrations/email",
+        json={
+            "message_id": "<html-breaks@skyline.example>",
+            "from_address": "Alex Tan <alex@outlook.com>",
+            "subject": "Fwd: Local Shuttle",
+            "html_excerpt": "<p>Shuttle Stop A</p><p>Boarding 08:30<br/>Gate 4</p>",
+        },
+        headers=_auth_headers(),
+    )
+    assert html_resp.status_code == 201
+    with session_factory() as db:
+        html_booking = db.get(Booking, uuid.UUID(html_resp.json()["booking_id"]))
+        assert html_booking is not None
+        assert html_booking.provider is None
+        assert (html_booking.raw_email_payload or {}).get("body_text") == (
+            "Shuttle Stop A\nBoarding 08:30\nGate 4"
+        )
+
+
+def test_fake_extractor_persists_ordered_segments_and_muninn_errors_fail_loud_502(
+    db_session_factory: sessionmaker[Session],
+) -> None:
+    """Verify BookingExtractorPort persists ordered segments with UTC bounds and 502 on failure."""
+    with db_session_factory() as cleanup_session:
+        cleanup_session.execute(
+            text("TRUNCATE TABLE bookings, attachments, trips RESTART IDENTITY CASCADE")
+        )
+        cleanup_session.commit()
+
+    class _FakeExtractor:
+        def extract(self, _payload: object, _pdf_texts: object) -> ExtractedBookingResult:
+            return ExtractedBookingResult(
+                provider="Skyline Air",
+                quoted_cost=Decimal("980.00"),
+                currency="NZD",
+                confirmation_code="ABC123",
+                booking_type="flight",
+                segments=(
+                    ExtractedSegment(
+                        segment_order=1,
+                        carrier="Skyline Air",
+                        flight_or_service_number="SA 202",
+                        origin_label="Singapore Changi",
+                        origin_code="SIN",
+                        destination_label="Manila NAIA",
+                        destination_code="MNL",
+                        departure_local=datetime(2027, 3, 11, 8, 15),
+                        departure_tz="Asia/Singapore",
+                        arrival_local=datetime(2027, 3, 11, 11, 55),
+                        arrival_tz="Asia/Manila",
+                        terminal_gate="T2",
+                    ),
+                    ExtractedSegment(
+                        segment_order=0,
+                        carrier="Skyline Air",
+                        flight_or_service_number="SA 201",
+                        origin_label="Auckland Airport",
+                        origin_code="AKL",
+                        destination_label="Singapore Changi",
+                        destination_code="SIN",
+                        departure_local=datetime(2027, 3, 10, 23, 0),
+                        departure_tz="Pacific/Auckland",
+                        arrival_local=datetime(2027, 3, 11, 5, 10),
+                        arrival_tz="Asia/Singapore",
+                        seat_or_cabin="12A",
+                    ),
+                ),
+            )
+
+    app = create_app(Settings(environment="development", integration_token=INTEGRATION_TOKEN))
+
+    def override_db() -> Generator[Session, None, None]:
+        session = db_session_factory()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_booking_extractor] = lambda: _FakeExtractor()
+    client = TestClient(app)
+
+    trip = _create_trip(
+        client,
+        title="Spring Crossing",
+        start_date="2027-03-10",
+        end_date="2027-03-18",
+    )
+    resp = client.post(
+        "/integrations/email",
+        json={
+            "email_id": "iris-seg-1",
+            "message_id": "<seg-1@skyline.example>",
+            "from_address": "Alex Tan <alex@gmail.com>",
+            "subject": "Fwd: Itinerary",
+            "text_body": "See attached itinerary.",
+        },
+        headers=_auth_headers(),
+    )
+    assert resp.status_code == 201, resp.text
+    trip_id = str(trip["id"])
+    assert resp.json()["trip_id"] == trip_id
+
+    workspace = client.get(f"/trips/{trip_id}/workspace").json()
+    assert len(workspace["bookings"]) == 1
+    booking = workspace["bookings"][0]
+    assert booking["provider"] == "Skyline Air"
+    assert booking["quoted_cost"] == "980.00"
+    assert [seg["flight_or_service_number"] for seg in booking["segments"]] == ["SA 201", "SA 202"]
+    assert booking["segments"][0]["departure_tz"] == "Pacific/Auckland"
+    assert booking["segments"][0]["departure_utc"].startswith("2027-03-10T10:00:00")
+    assert booking["segments"][1]["arrival_tz"] == "Asia/Manila"
+
+    class _FailingExtractor:
+        def extract(self, _payload: object, _pdf_texts: object) -> ExtractedBookingResult:
+            raise BookingExtractionError("Muninn returned HTTP 503.")
+
+    app.dependency_overrides[get_booking_extractor] = lambda: _FailingExtractor()
+    fail_resp = client.post(
+        "/integrations/email",
+        json={
+            "message_id": "<seg-fail@skyline.example>",
+            "subject": "Flight Confirmation XYZ987",
+            "text_body": "Ref XYZ987",
+        },
+        headers=_auth_headers(),
+    )
+    assert fail_resp.status_code == 502
+    assert "Muninn" in fail_resp.json()["detail"]
+
+    with db_session_factory() as db:
+        assert len(list(db.scalars(select(Booking)))) == 1
+
+
+def test_muninn_adapter_validates_http_json_and_iana_timezones() -> None:
+    """Verify MuninnBookingExtractorAdapter parses valid JSON and rejects invalid TZ or HTTP errors."""
+    valid_payload = {
+        "choices": [
+            {
+                "message": {
+                    "content": json.dumps(
+                        {
+                            "booking_type": "flight",
+                            "provider": "Skyline Air",
+                            "confirmation_code": "XYZ987",
+                            "quoted_cost": 550.0,
+                            "currency": "nzd",
+                            "segments": [
+                                {
+                                    "segment_order": 0,
+                                    "carrier": "Skyline Air",
+                                    "flight_or_service_number": "SA 404",
+                                    "origin_label": "Auckland",
+                                    "origin_code": "AKL",
+                                    "destination_label": "Tokyo Narita",
+                                    "destination_code": "NRT",
+                                    "departure_local": "2027-04-01T09:00:00",
+                                    "departure_tz": "Pacific/Auckland",
+                                    "arrival_local": "2027-04-01T16:30:00",
+                                    "arrival_tz": "Asia/Tokyo",
+                                }
+                            ],
+                        }
+                    )
+                }
+            }
+        ]
+    }
+    ok_transport = httpx.MockTransport(lambda _req: httpx.Response(200, json=valid_payload))
+    adapter = MuninnBookingExtractorAdapter(
+        api_base="http://muninn.test/v1",
+        api_key="synthetic-key",
+        client=httpx.Client(base_url="http://muninn.test/v1", transport=ok_transport),
+    )
+    from app.schemas.integrations import InboundEmailWebhookPayload
+
+    webhook = InboundEmailWebhookPayload(
+        message_id="<muninn-1@example.test>",
+        subject="Skyline Air XYZ987",
+        text_body="Flight SA 404",
+    )
+    parsed = adapter.extract(webhook, [])
+    assert parsed.provider == "Skyline Air"
+    assert parsed.currency == "NZD"
+    assert len(parsed.segments) == 1
+    assert parsed.segments[0].departure_tz == "Pacific/Auckland"
+
+    bad_tz_payload = {
+        "choices": [
+            {
+                "message": {
+                    "content": json.dumps(
+                        {
+                            "segments": [
+                                {
+                                    "origin_label": "AKL",
+                                    "destination_label": "NRT",
+                                    "departure_local": "2027-04-01T09:00:00",
+                                    "departure_tz": "Mars/Phobos",
+                                    "arrival_local": "2027-04-01T16:30:00",
+                                    "arrival_tz": "Asia/Tokyo",
+                                }
+                            ]
+                        }
+                    )
+                }
+            }
+        ]
+    }
+    bad_tz_adapter = MuninnBookingExtractorAdapter(
+        api_base="http://muninn.test/v1",
+        api_key="synthetic-key",
+        client=httpx.Client(
+            base_url="http://muninn.test/v1",
+            transport=httpx.MockTransport(lambda _req: httpx.Response(200, json=bad_tz_payload)),
+        ),
+    )
+    with pytest.raises(BookingExtractionError, match="Invalid IANA timezone"):
+        bad_tz_adapter.extract(webhook, [])
+
+    err_adapter = MuninnBookingExtractorAdapter(
+        api_base="http://muninn.test/v1",
+        api_key="synthetic-key",
+        client=httpx.Client(
+            base_url="http://muninn.test/v1",
+            transport=httpx.MockTransport(lambda _req: httpx.Response(502, text="Bad Gateway")),
+        ),
+    )
+    with pytest.raises(BookingExtractionError, match="HTTP 502"):
+        err_adapter.extract(webhook, [])
+
+
+def test_auto_merge_by_pnr_and_attachment_sha256_preserves_target_and_dedups(
+    db_session_factory: sessionmaker[Session],
+) -> None:
+    """Verify auto-merge by PNR and sha256 preserves target fields, dedups PDFs, and merges segments."""
+    with db_session_factory() as cleanup_session:
+        cleanup_session.execute(
+            text("TRUNCATE TABLE bookings, attachments, trips RESTART IDENTITY CASCADE")
+        )
+        cleanup_session.commit()
+
+    class _SegmentByMessageExtractor:
+        def extract(self, payload: object, _pdf_texts: object) -> ExtractedBookingResult:
+            msg_id = getattr(payload, "message_id", "")
+            if msg_id == "<merge-pnr-2@skyline.example>":
+                return ExtractedBookingResult(
+                    provider="Wrong Override Provider",
+                    quoted_cost=Decimal("9999.00"),
+                    currency="USD",
+                    confirmation_code="ABC-123",
+                    booking_type="insurance",
+                    segments=(
+                        ExtractedSegment(
+                            segment_order=0,
+                            carrier="Skyline Air",
+                            flight_or_service_number="SA 101",
+                            origin_label="Auckland",
+                            origin_code="AKL",
+                            destination_label="Sydney",
+                            destination_code="SYD",
+                            departure_local=datetime(2027, 5, 1, 9, 0),
+                            departure_tz="Pacific/Auckland",
+                            arrival_local=datetime(2027, 5, 1, 10, 45),
+                            arrival_tz="Australia/Sydney",
+                        ),
+                        ExtractedSegment(
+                            segment_order=1,
+                            carrier="Skyline Air",
+                            flight_or_service_number="SA 102",
+                            origin_label="Sydney",
+                            origin_code="SYD",
+                            destination_label="Auckland",
+                            destination_code="AKL",
+                            departure_local=datetime(2027, 5, 5, 12, 0),
+                            departure_tz="Australia/Sydney",
+                            arrival_local=datetime(2027, 5, 5, 17, 15),
+                            arrival_tz="Pacific/Auckland",
+                        ),
+                    ),
+                )
+            return ExtractedBookingResult()
+
+    app = create_app(Settings(environment="development", integration_token=INTEGRATION_TOKEN))
+
+    def override_db() -> Generator[Session, None, None]:
+        session = db_session_factory()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_booking_extractor] = lambda: _SegmentByMessageExtractor()
+    client = TestClient(app)
+
+    trip = _create_trip(
+        client,
+        title="Tasman Trip",
+        start_date="2027-05-01",
+        end_date="2027-05-06",
+    )
+    trip_id = str(trip["id"])
+    created_booking = client.post(
+        f"/trips/{trip_id}/bookings",
+        json={
+            "booking_type": "flight",
+            "status": "confirmed",
+            "title": "Confirmed Skyline Flight",
+            "provider": "Skyline Air",
+            "confirmation_code": "ABC123",
+            "quoted_cost": "750.00",
+            "quoted_currency": "NZD",
+            "source_reference": "iris:email:10",
+            "segments": [
+                {
+                    "segment_order": 0,
+                    "carrier": "Skyline Air",
+                    "flight_or_service_number": "SA 101",
+                    "origin_label": "Auckland",
+                    "origin_code": "AKL",
+                    "destination_label": "Sydney",
+                    "destination_code": "SYD",
+                    "departure_local": "2027-05-01T09:00:00",
+                    "departure_tz": "Pacific/Auckland",
+                    "arrival_local": "2027-05-01T10:45:00",
+                    "arrival_tz": "Australia/Sydney",
+                }
+            ],
+        },
+    ).json()
+    target_id = created_booking["id"]
+
+    shared_pdf = _build_minimal_pdf("Skyline Air Itinerary Ref ABC123")
+    extra_pdf = _build_minimal_pdf("Skyline Air Tax Invoice Ref ABC123")
+    shared_sha = hashlib.sha256(shared_pdf).hexdigest()
+    upload_resp = client.post(
+        f"/trips/{trip_id}/attachments",
+        data={"booking_id": target_id},
+        files={"file": ("itinerary.pdf", shared_pdf, "application/pdf")},
+    )
+    assert upload_resp.status_code == 201
+
+    pnr_merge_resp = client.post(
+        "/integrations/email",
+        json={
+            "email_id": "21",
+            "message_id": "<merge-pnr-2@skyline.example>",
+            "from_address": "Alex Tan <alex@gmail.com>",
+            "subject": "Fwd: Skyline Air Itinerary",
+            "text_body": "Confirmation ABC-123\nTotal NZD 9999.00",
+            "attachments": [
+                {
+                    "filename": "itinerary-dup.pdf",
+                    "content_type": "application/pdf",
+                    "content_base64": base64.b64encode(shared_pdf).decode("ascii"),
+                },
+                {
+                    "filename": "tax-invoice.pdf",
+                    "content_type": "application/pdf",
+                    "content_base64": base64.b64encode(extra_pdf).decode("ascii"),
+                },
+            ],
+        },
+        headers=_auth_headers(),
+    )
+    assert pnr_merge_resp.status_code == 200, pnr_merge_resp.text
+    pnr_data = pnr_merge_resp.json()
+    assert pnr_data["status"] == "merged"
+    assert pnr_data["merged"] is True
+    assert pnr_data["duplicate"] is False
+    assert pnr_data["booking_id"] == target_id
+    assert pnr_data["attachments_saved"] == 1
+
+    # Replay of merged email is idempotent
+    replay_resp = client.post(
+        "/integrations/email",
+        json={
+            "email_id": "21",
+            "message_id": "<merge-pnr-2@skyline.example>",
+            "subject": "Fwd: Skyline Air Itinerary",
+        },
+        headers=_auth_headers(),
+    )
+    assert replay_resp.status_code == 200
+    assert replay_resp.json()["duplicate"] is True
+    assert replay_resp.json()["merged"] is False
+
+    # Second merge by attachment sha256 only (no PNR, no dates)
+    sha_merge_resp = client.post(
+        "/integrations/email",
+        json={
+            "email_id": "22",
+            "message_id": "<merge-sha-3@skyline.example>",
+            "from_address": "Alex Tan <alex@gmail.com>",
+            "subject": "Fwd: Attached Receipt",
+            "text_body": "See attached file.",
+            "attachments": [
+                {
+                    "filename": "itinerary-copy.pdf",
+                    "content_type": "application/pdf",
+                    "content_base64": base64.b64encode(shared_pdf).decode("ascii"),
+                }
+            ],
+        },
+        headers=_auth_headers(),
+    )
+    assert sha_merge_resp.status_code == 200, sha_merge_resp.text
+    assert sha_merge_resp.json()["merged"] is True
+    assert sha_merge_resp.json()["booking_id"] == target_id
+    assert sha_merge_resp.json()["trip_id"] == trip_id
+    assert sha_merge_resp.json()["attachments_saved"] == 0
+
+    workspace = client.get(f"/trips/{trip_id}/workspace").json()
+    assert len(workspace["bookings"]) == 1
+    merged_booking = workspace["bookings"][0]
+    assert merged_booking["title"] == "Confirmed Skyline Flight"
+    assert merged_booking["booking_type"] == "flight"
+    assert merged_booking["provider"] == "Skyline Air"
+    assert merged_booking["quoted_cost"] == "750.00"
+    assert merged_booking["status"] == "confirmed"
+    assert merged_booking["source_reference"] == "iris:email:10;21;22"
+    assert [seg["flight_or_service_number"] for seg in merged_booking["segments"]] == ["SA 101", "SA 102"]
+    assert len(merged_booking["raw_email_payload"]["merged_emails"]) == 2
+    assert len(workspace["attachments"]) == 2
+    assert sum(1 for att in workspace["attachments"] if att["sha256"] == shared_sha) == 1
+
+
+def test_manual_inbound_booking_merge_and_error_guards(
+    env: tuple[TestClient, sessionmaker[Session]],
+) -> None:
+    """Verify POST /inbound-bookings/{id}/merge merges drafts, dedups attachments, and validates targets."""
+    client, session_factory = env
+    trip = _create_trip(
+        client,
+        title="Japan Autumn",
+        start_date="2027-10-10",
+        end_date="2027-10-18",
+    )
+    trip_id = str(trip["id"])
+
+    target = client.post(
+        f"/trips/{trip_id}/bookings",
+        json={
+            "booking_type": "lodging",
+            "status": "confirmed",
+            "title": "Harbour View Ryokan",
+            "provider": "Harbour View",
+            "confirmation_code": "HV900",
+            "quoted_cost": "0.00",
+            "quoted_currency": "JPY",
+        },
+    ).json()
+    target_id = target["id"]
+
+    dup_pdf = _build_minimal_pdf("Harbour View Ryokan Receipt")
+    new_pdf = _build_minimal_pdf("Ryokan Check-in Map")
+
+    unassigned_a = client.post(
+        "/integrations/email",
+        json={
+            "email_id": "31",
+            "message_id": "<unassigned-merge-a@hotel.example>",
+            "from_address": "Alex Tan <alex@gmail.com>",
+            "subject": "Fwd: Ryokan Voucher",
+            "text_body": "Check-in instructions.\nTotal JPY 45000.00",
+            "attachments": [
+                {
+                    "filename": "ryokan-dup.pdf",
+                    "content_type": "application/pdf",
+                    "content_base64": base64.b64encode(dup_pdf).decode("ascii"),
+                },
+                {
+                    "filename": "ryokan-map.pdf",
+                    "content_type": "application/pdf",
+                    "content_base64": base64.b64encode(new_pdf).decode("ascii"),
+                },
+            ],
+        },
+        headers=_auth_headers(),
+    )
+    assert unassigned_a.status_code == 201
+    draft_a_id = unassigned_a.json()["booking_id"]
+
+    client.post(
+        f"/trips/{trip_id}/attachments",
+        data={"booking_id": target_id},
+        files={"file": ("ryokan-confirm.pdf", dup_pdf, "application/pdf")},
+    )
+
+    unassigned_b = client.post(
+        "/integrations/email",
+        json={
+            "email_id": "32",
+            "message_id": "<unassigned-merge-b@hotel.example>",
+            "subject": "Another Unrelated Draft",
+            "text_body": "No matching dates.",
+        },
+        headers=_auth_headers(),
+    )
+    assert unassigned_b.status_code == 201
+    draft_b_id = unassigned_b.json()["booking_id"]
+
+    missing_resp = client.post(
+        f"/inbound-bookings/{draft_a_id}/merge",
+        json={"target_booking_id": str(uuid.uuid4())},
+    )
+    assert missing_resp.status_code == 404
+
+    unassigned_target_resp = client.post(
+        f"/inbound-bookings/{draft_a_id}/merge",
+        json={"target_booking_id": draft_b_id},
+    )
+    assert unassigned_target_resp.status_code == 422
+
+    merge_resp = client.post(
+        f"/inbound-bookings/{draft_a_id}/merge",
+        json={"target_booking_id": target_id},
+    )
+    assert merge_resp.status_code == 200, merge_resp.text
+    merged = merge_resp.json()
+    assert merged["id"] == target_id
+    assert merged["title"] == "Harbour View Ryokan"
+    assert merged["quoted_cost"] == "45000.00"
+    assert merged["source_reference"] == "31"
+    assert len(merged["raw_email_payload"]["merged_emails"]) == 1
+
+    inbox_after = client.get("/bookings/unassigned").json()
+    assert [item["id"] for item in inbox_after] == [draft_b_id]
+
+    workspace = client.get(f"/trips/{trip_id}/workspace").json()
+    assert len(workspace["attachments"]) == 2
+    with session_factory() as db:
+        assert db.get(Booking, uuid.UUID(draft_a_id)) is None
+        assert len(list(db.scalars(select(Attachment).where(Attachment.trip_id == uuid.UUID(trip_id))))) == 2

@@ -3,7 +3,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ApiRoutingError, SessionExpiredError, type OdysseusApiAdapter } from '../api/client'
 import { BrowserOfflineStorageAdapter, type OfflineStorageAdapter } from '../offline/storage'
 import type {
-  AssignBookingPayload,
   ChronosPreview,
   ChronosSyncRequest,
   ChronosSyncResponse,
@@ -17,7 +16,7 @@ import { useOfflineTripSync } from './useOfflineTripSync'
 import { useShareTokens } from './useShareTokens'
 import { useTripBudget } from './useTripBudget'
 import { useTripPhotos } from './useTripPhotos'
-import { buildWorkspaceActions } from './workspaceActions'
+import { buildInboundWorkspaceActions, buildWorkspaceActions } from './workspaceActions'
 
 export interface WorkspaceErrorState {
   kind: 'session' | 'routing' | 'api'
@@ -291,18 +290,10 @@ function useInboundInboxActions(options: {
     [assertOnline, hydrateTrips, reloadWorkspace, selectedTripId, setActionError],
   )
 
-  const assignUnassignedBooking = useCallback(
-    (bookingId: string, payload: AssignBookingPayload) =>
-      runInboundAction(() => adapter.assignUnassignedBooking(bookingId, payload).then(() => undefined)),
+  return useMemo(
+    () => buildInboundWorkspaceActions({ adapter, runInboundAction }),
     [adapter, runInboundAction],
   )
-
-  const deleteUnassignedBooking = useCallback(
-    (bookingId: string) => runInboundAction(() => adapter.deleteUnassignedBooking(bookingId)),
-    [adapter, runInboundAction],
-  )
-
-  return { assignUnassignedBooking, deleteUnassignedBooking }
 }
 
 function useChronosSyncActions(options: {

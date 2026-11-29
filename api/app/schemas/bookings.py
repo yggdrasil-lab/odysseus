@@ -164,3 +164,11 @@ class AssignBookingRequest(BaseModel):
 
     trip_id: uuid.UUID
     confirm: bool = True
+
+
+class InboundBookingMergeRequest(BaseModel):
+    """Payload to merge an unassigned inbound draft booking into an existing trip booking."""
+
+    model_config = ConfigDict(frozen=True)
+
+    target_booking_id: uuid.UUID

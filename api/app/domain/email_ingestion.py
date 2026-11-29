@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
+import html
 import re
 from typing import Any, Protocol
 import uuid
@@ -13,10 +14,16 @@ from app.schemas.integrations import InboundEmailWebhookPayload
 
 MAX_TITLE_LEN = 250
 MAX_PROVIDER_LEN = 160
-MAX_EXCERPT_LEN = 2000
+MAX_EXCERPT_LEN = 16000
 
 SUBJECT_PREFIX_RE = re.compile(r"^(?:(?:re|fwd|fw)\s*:\s*)+", re.IGNORECASE)
 WHITESPACE_RE = re.compile(r"\s+")
+HORIZONTAL_WHITESPACE_RE = re.compile(r"[ \t\f\v]+")
+HTML_BREAK_RE = re.compile(
+    r"<(?:br\s*/?|hr\s*/?|/(?:p|div|li|tr|h[1-6]|section|article|table))>",
+    re.IGNORECASE,
+)
+HTML_TAG_RE = re.compile(r"<[^>]+>")
 
 BOOKING_TYPE_KEYWORDS: tuple[tuple[BookingType, tuple[str, ...]], ...] = (
     (
@@ -121,10 +128,119 @@ CONFIRMATION_STOPWORDS = frozenset(
 GENERIC_SENDERS = frozenset(
     {"noreply", "no-reply", "donotreply", "do-not-reply", "bookings", "reservations", "support", "info"}
 )
+PERSONAL_EMAIL_DOMAINS = frozenset(
+    {
+        "gmail.com",
+        "googlemail.com",
+        "outlook.com",
+        "hotmail.com",
+        "live.com",
+        "msn.com",
+        "yahoo.com",
+        "yahoo.co.nz",
+        "icloud.com",
+        "me.com",
+        "mac.com",
+        "proton.me",
+        "protonmail.com",
+        "fastmail.com",
+        "aol.com",
+    }
+)
+KNOWN_PROVIDERS: tuple[str, ...] = (
+    "Air New Zealand",
+    "Singapore Airlines",
+    "Philippine Airlines",
+    "Jetstar Airways",
+    "Jetstar",
+    "Qantas",
+    "Cebu Pacific",
+    "Cathay Pacific",
+    "All Nippon Airways",
+    "Japan Airlines",
+    "Virgin Australia",
+    "Fiji Airways",
+    "Qatar Airways",
+    "Emirates",
+    "United Airlines",
+    "Delta Air Lines",
+    "American Airlines",
+    "EVA Air",
+    "Korean Air",
+    "China Airlines",
+    "Thai Airways",
+    "Malaysia Airlines",
+    "British Airways",
+    "Lufthansa",
+    "Air France",
+    "Pacific Air",
+    "Skyline Air",
+    "Interislander",
+    "Bluebridge",
+    "Booking.com",
+    "Agoda",
+    "Airbnb",
+    "Expedia",
+    "Hotels.com",
+    "Trip.com",
+    "Klook",
+    "World Nomads",
+    "Allianz",
+    "Southern Cross Travel Insurance",
+    "Marriott",
+    "Hilton",
+    "Hyatt",
+    "Hertz",
+    "Avis",
+    "Budget",
+    "Sixt",
+    "Europcar",
+)
+_KNOWN_PROVIDER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (name, re.compile(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", re.IGNORECASE))
+    for name in KNOWN_PROVIDERS
+)
+VENDOR_SUFFIX_RE = re.compile(
+    r"\b([A-Z][A-Za-z0-9&'.-]*(?:\s+[A-Z][A-Za-z0-9&'.-]*){0,2})\s+"
+    r"(Airways|Airlines|Ferry|Ferries|Rail|Cruises|Hotel|Hotels|Resort|Lodge|Hostel|Insurance)\b"
+)
+VENDOR_PREFIX_STOPWORDS = frozenset(
+    {
+        "your",
+        "the",
+        "my",
+        "our",
+        "this",
+        "that",
+        "flight",
+        "hotel",
+        "travel",
+        "inbound",
+        "booking",
+        "confirmation",
+        "itinerary",
+        "e-ticket",
+        "eticket",
+        "add",
+        "buy",
+        "cheap",
+        "best",
+        "online",
+        "international",
+        "domestic",
+        "certificate",
+        "policy",
+        "return",
+        "direct",
+        "trip",
+    }
+)
+FORWARDED_FROM_RE = re.compile(r"(?im)^From:\s*(.+)$")
 
 DISPLAY_FROM_RE = re.compile(r'^\s*"?([^"<]+?)"?\s*<([^>]+)>\s*$')
 EMAIL_DOMAIN_RE = re.compile(r"@([A-Za-z0-9.-]+)")
 
+PRIMARY_COST_LINE_HINT_RE = re.compile(r"(?i)\b(?:total|amount|paid|price|fare|charge)\b")
 COST_LINE_HINT_RE = re.compile(r"(?i)\b(?:total|amount|paid|price|fare|charge|balance)\b")
 CURRENCY_BEFORE_AMOUNT_RE = re.compile(
     r"\b(NZD|AUD|USD|EUR|GBP|JPY|SGD|PHP|CAD|CHF)\s*\$?\s*"
@@ -196,6 +312,27 @@ class ExtractedBookingFields:
     extracted_dates: tuple[date, ...]
 
 
+def normalize_confirmation_code(code: str | None) -> str | None:
+    """Normalize a confirmation/PNR code to uppercase alphanumeric (>= 5 chars)."""
+    cleaned = re.sub(r"[^A-Z0-9]", "", (code or "").upper())
+    return cleaned if len(cleaned) >= 5 else None
+
+
+def normalize_email_text(raw: str | None, *, is_html: bool = False) -> str:
+    """Normalize email or HTML text while preserving meaningful line breaks."""
+    if not raw or not raw.strip():
+        return ""
+    text = raw
+    if is_html:
+        text = HTML_BREAK_RE.sub("\n", text)
+        text = HTML_TAG_RE.sub(" ", text)
+        text = html.unescape(text)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = [HORIZONTAL_WHITESPACE_RE.sub(" ", line).strip() for line in text.split("\n")]
+    joined = "\n".join(lines)
+    return re.sub(r"\n{3,}", "\n\n", joined).strip()
+
+
 def sanitize_email_title(subject: str | None) -> str:
     """Strip reply/forward prefixes, collapse whitespace, and bound to 250 chars."""
     raw = (subject or "").strip()
@@ -240,21 +377,59 @@ def extract_confirmation_code(text: str) -> str | None:
     return None
 
 
-def extract_provider(from_address: str | None, subject: str, body_text: str) -> str | None:
-    """Extract a clean provider label from sender display name or domain."""
-    if from_address:
-        display_match = DISPLAY_FROM_RE.match(from_address)
-        if display_match:
-            display = WHITESPACE_RE.sub(" ", display_match.group(1)).strip()
-            if display and display.lower() not in GENERIC_SENDERS:
-                return display[:MAX_PROVIDER_LEN]
-        domain_match = EMAIL_DOMAIN_RE.search(from_address)
-        if domain_match:
-            stem = domain_match.group(1).split(".")[0].replace("-", " ").strip()
-            if stem and stem.lower() not in GENERIC_SENDERS:
-                return stem.title()[:MAX_PROVIDER_LEN]
-    _ = (subject, body_text)
+def _match_vendor_in_text(text: str) -> str | None:
+    if not text.strip():
+        return None
+    for canonical_name, pattern in _KNOWN_PROVIDER_PATTERNS:
+        if pattern.search(text):
+            return canonical_name[:MAX_PROVIDER_LEN]
+    for match in VENDOR_SUFFIX_RE.finditer(text):
+        prefix = match.group(1).strip()
+        first_word = prefix.split()[0].lower()
+        if first_word in VENDOR_PREFIX_STOPWORDS:
+            continue
+        candidate = WHITESPACE_RE.sub(" ", match.group(0)).strip()
+        return candidate[:MAX_PROVIDER_LEN]
     return None
+
+
+def _extract_email_domain(from_address: str) -> str | None:
+    domain_match = EMAIL_DOMAIN_RE.search(from_address)
+    return domain_match.group(1).strip().lower() if domain_match else None
+
+
+def _extract_provider_from_address(from_address: str | None) -> str | None:
+    if not from_address:
+        return None
+    domain = _extract_email_domain(from_address)
+    if domain in PERSONAL_EMAIL_DOMAINS:
+        return None
+    display_match = DISPLAY_FROM_RE.match(from_address)
+    if display_match:
+        display = WHITESPACE_RE.sub(" ", display_match.group(1)).strip()
+        if display and display.lower() not in GENERIC_SENDERS:
+            return display[:MAX_PROVIDER_LEN]
+    if domain:
+        stem = domain.split(".")[0].replace("-", " ").strip()
+        if stem and stem.lower() not in GENERIC_SENDERS:
+            return stem.title()[:MAX_PROVIDER_LEN]
+    return None
+
+
+def extract_provider(from_address: str | None, subject: str, body_text: str) -> str | None:
+    """Extract vendor provider from subject/body patterns before safe From: fallback."""
+    cleaned_subject = SUBJECT_PREFIX_RE.sub("", (subject or "").strip())
+    for text_block in (cleaned_subject, body_text):
+        matched = _match_vendor_in_text(text_block)
+        if matched is not None:
+            return matched
+
+    for fwd_match in FORWARDED_FROM_RE.finditer(body_text):
+        forwarded_provider = _extract_provider_from_address(fwd_match.group(1))
+        if forwarded_provider is not None:
+            return forwarded_provider
+
+    return _extract_provider_from_address(from_address)
 
 
 def _parse_decimal(raw_amount: str) -> Decimal | None:
@@ -263,17 +438,15 @@ def _parse_decimal(raw_amount: str) -> Decimal | None:
         value = Decimal(cleaned).quantize(Decimal("0.01"))
     except (InvalidOperation, ValueError):
         return None
-    return value if value >= Decimal("0.00") else None
+    return value if value > Decimal("0.00") else None
 
 
 def _find_cost_in_segment(segment: str) -> tuple[Decimal | None, str | None]:
-    match = CURRENCY_BEFORE_AMOUNT_RE.search(segment)
-    if match:
+    for match in CURRENCY_BEFORE_AMOUNT_RE.finditer(segment):
         amount = _parse_decimal(match.group(2))
         if amount is not None:
             return amount, match.group(1).upper()
-    dollar_match = DOLLAR_WITH_CURRENCY_RE.search(segment)
-    if dollar_match:
+    for dollar_match in DOLLAR_WITH_CURRENCY_RE.finditer(segment):
         amount = _parse_decimal(dollar_match.group(1))
         if amount is not None:
             return amount, dollar_match.group(2).upper()
@@ -281,13 +454,14 @@ def _find_cost_in_segment(segment: str) -> tuple[Decimal | None, str | None]:
 
 
 def extract_quoted_cost(text: str) -> tuple[Decimal | None, str | None]:
-    """Extract quoted cost and ISO currency code, preferring lines with total/fare hints."""
+    """Extract positive quoted cost and currency, skipping 0.00 balance/fee lines."""
     lines = text.splitlines()
-    for line in lines:
-        if COST_LINE_HINT_RE.search(line):
-            amount, currency = _find_cost_in_segment(line)
-            if amount is not None and currency is not None:
-                return amount, currency
+    for hint_re in (PRIMARY_COST_LINE_HINT_RE, COST_LINE_HINT_RE):
+        for line in lines:
+            if hint_re.search(line):
+                amount, currency = _find_cost_in_segment(line)
+                if amount is not None and currency is not None:
+                    return amount, currency
     return _find_cost_in_segment(text)
 
 
@@ -394,14 +568,26 @@ def extract_booking_fields(
     )
 
 
+def extract_cleaned_email_body(payload: InboundEmailWebhookPayload) -> str:
+    """Return line-break-preserved cleaned email body capped at MAX_EXCERPT_LEN."""
+    if payload.text_body and payload.text_body.strip():
+        cleaned = normalize_email_text(payload.text_body, is_html=False)
+    elif payload.raw_excerpt and payload.raw_excerpt.strip():
+        cleaned = normalize_email_text(payload.raw_excerpt, is_html=False)
+    elif payload.html_excerpt and payload.html_excerpt.strip():
+        cleaned = normalize_email_text(payload.html_excerpt, is_html=True)
+    else:
+        cleaned = ""
+    return cleaned[:MAX_EXCERPT_LEN]
+
+
 def build_raw_email_snapshot(
     payload: InboundEmailWebhookPayload,
     matched_trip_reason: str,
     skipped_attachments: Sequence[str],
 ) -> dict[str, Any]:
-    """Build compact JSONB metadata snapshot without persisting raw base64 attachment payloads."""
-    excerpt_source = payload.text_body or payload.raw_excerpt or payload.html_excerpt or ""
-    excerpt = WHITESPACE_RE.sub(" ", excerpt_source).strip()[:MAX_EXCERPT_LEN]
+    """Build JSONB metadata snapshot with preserved line breaks without binary payloads."""
+    body_text = extract_cleaned_email_body(payload)
     return {
         "email_id": payload.email_id,
         "message_id": payload.message_id.strip(),
@@ -414,5 +600,6 @@ def build_raw_email_snapshot(
         "matched_trip_reason": matched_trip_reason,
         "skipped_attachments": list(skipped_attachments),
         "attachment_filenames": [att.filename for att in payload.attachments],
-        "excerpt": excerpt or None,
+        "body_text": body_text or None,
+        "excerpt": body_text or None,
     }

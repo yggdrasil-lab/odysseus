@@ -51,8 +51,9 @@ class InboundEmailIngestResponse(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    status: Literal["staged", "duplicate"]
+    status: Literal["staged", "duplicate", "merged"]
     duplicate: bool
+    merged: bool = False
     booking_id: uuid.UUID
     consumer_ref: str
     trip_id: uuid.UUID | None

@@ -7,10 +7,16 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.routers.attachments import build_attachment_response
-from app.schemas import AssignBookingRequest, BookingRead, UnassignedBookingRead
+from app.schemas import (
+    AssignBookingRequest,
+    BookingRead,
+    InboundBookingMergeRequest,
+    UnassignedBookingRead,
+)
 from app.services import inbound_booking_service
 
 router = APIRouter(prefix="/bookings/unassigned", tags=["Inbound Bookings"])
+merge_alias_router = APIRouter(prefix="/inbound-bookings", tags=["Inbound Bookings"])
 
 
 @router.get("", response_model=list[UnassignedBookingRead])
@@ -49,6 +55,22 @@ def assign_unassigned_booking(
         booking_id,
         payload.trip_id,
         confirm=payload.confirm,
+    )
+    return BookingRead.model_validate(booking)
+
+
+@merge_alias_router.post("/{booking_id}/merge", response_model=BookingRead)
+@router.post("/{booking_id}/merge", response_model=BookingRead, include_in_schema=False)
+def merge_unassigned_booking(
+    booking_id: uuid.UUID,
+    payload: InboundBookingMergeRequest,
+    db: Session = Depends(get_db),
+) -> BookingRead:
+    """Merge an unassigned inbound draft booking into an existing trip booking."""
+    booking = inbound_booking_service.merge_unassigned_booking(
+        db,
+        booking_id,
+        payload.target_booking_id,
     )
     return BookingRead.model_validate(booking)
 

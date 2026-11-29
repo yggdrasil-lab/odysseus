@@ -200,6 +200,7 @@ function makeMockAdapter(overrides?: Partial<OdysseusApiAdapter>): OdysseusApiAd
     deleteBooking: noop,
     listUnassignedBookings: vi.fn().mockResolvedValue([]),
     assignUnassignedBooking: noop,
+    mergeInboundBooking: noop,
     deleteUnassignedBooking: noop,
     unassignedAttachmentContentUrl: (bookingId: string, attachmentId: string) =>
       `/api/bookings/unassigned/${bookingId}/attachments/${attachmentId}/content`,

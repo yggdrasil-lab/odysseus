@@ -1,11 +1,12 @@
-"""Application service for idempotent inbound email ingestion from Iris."""
+"""Application service for idempotent inbound email ingestion and additive merge."""
 
 import base64
 import binascii
+from decimal import Decimal
 import mimetypes
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -28,6 +29,17 @@ from app.schemas.integrations import (
     InboundEmailAttachmentPayload,
     InboundEmailIngestResponse,
     InboundEmailWebhookPayload,
+)
+from app.services.booking_extractor import (
+    BookingExtractorPort,
+    ExtractedBookingResult,
+    ExtractedSegment,
+    NullBookingExtractor,
+)
+from app.services.booking_merge import (
+    append_missing_segments,
+    find_auto_merge_target,
+    merge_inbound_payload_into_booking,
 )
 
 
@@ -86,7 +98,12 @@ def _build_booking_notes(
 def _find_existing_by_message_id(db: Session, message_id: str) -> Booking | None:
     return db.scalar(
         select(Booking)
-        .where(Booking.source_email_message_id == message_id)
+        .where(
+            or_(
+                Booking.source_email_message_id == message_id,
+                Booking.raw_email_payload["merged_emails"].contains([{"message_id": message_id}]),
+            )
+        )
         .options(selectinload(Booking.attachments))
     )
 
@@ -95,6 +112,7 @@ def _build_duplicate_response(existing: Booking) -> InboundEmailIngestResponse:
     return InboundEmailIngestResponse(
         status="duplicate",
         duplicate=True,
+        merged=False,
         booking_id=existing.id,
         consumer_ref=f"booking:{existing.id}",
         trip_id=existing.trip_id,
@@ -104,12 +122,45 @@ def _build_duplicate_response(existing: Booking) -> InboundEmailIngestResponse:
     )
 
 
+def _combine_extracted_fields(
+    deterministic: ExtractedBookingFields,
+    llm_result: ExtractedBookingResult,
+) -> tuple[ExtractedBookingFields, tuple[ExtractedSegment, ...]]:
+    has_llm_cost = llm_result.quoted_cost is not None and llm_result.quoted_cost > Decimal("0.00")
+    quoted_cost = llm_result.quoted_cost if has_llm_cost else deterministic.quoted_cost
+    quoted_currency = (
+        (llm_result.currency or deterministic.quoted_currency)
+        if has_llm_cost
+        else deterministic.quoted_currency
+    )
+    combined_dates = tuple(
+        sorted(
+            {
+                *deterministic.extracted_dates,
+                *(seg.departure_local.date() for seg in llm_result.segments),
+                *(seg.arrival_local.date() for seg in llm_result.segments),
+            }
+        )
+    )
+    merged_fields = ExtractedBookingFields(
+        title=deterministic.title,
+        booking_type=llm_result.booking_type or deterministic.booking_type,
+        provider=llm_result.provider or deterministic.provider,
+        confirmation_code=llm_result.confirmation_code or deterministic.confirmation_code,
+        quoted_cost=quoted_cost,
+        quoted_currency=quoted_currency,
+        extracted_dates=combined_dates,
+    )
+    return merged_fields, llm_result.segments
+
+
 def _build_staged_booking(
     payload: InboundEmailWebhookPayload,
     message_id: str,
     fields: ExtractedBookingFields,
+    segments: tuple[ExtractedSegment, ...],
     matched_trip_id: uuid.UUID | None,
-    match_reason: str,
+    snapshot: dict[str, object],
     normalized_attachments: list[NormalizedAttachment],
     skipped_attachments: list[str],
 ) -> Booking:
@@ -125,10 +176,15 @@ def _build_staged_booking(
         quoted_currency=fields.quoted_currency,
         source_reference=source_ref or None,
         source_email_message_id=message_id,
-        raw_email_payload=build_raw_email_snapshot(payload, match_reason, skipped_attachments),
+        raw_email_payload=snapshot,
         notes=_build_booking_notes(payload, skipped_attachments),
     )
+    append_missing_segments(booking, segments)
+    seen_shas: set[str] = set()
     for item in normalized_attachments:
+        if item.sha256 in seen_shas:
+            continue
+        seen_shas.add(item.sha256)
         booking.attachments.append(
             Attachment(
                 trip_id=matched_trip_id,
@@ -164,6 +220,7 @@ def _persist_staged_booking(
         InboundEmailIngestResponse(
             status="staged",
             duplicate=False,
+            merged=False,
             booking_id=booking.id,
             consumer_ref=f"booking:{booking.id}",
             trip_id=booking.trip_id,
@@ -175,11 +232,63 @@ def _persist_staged_booking(
     )
 
 
+def _try_auto_merge(
+    db: Session,
+    payload: InboundEmailWebhookPayload,
+    fields: ExtractedBookingFields,
+    segments: tuple[ExtractedSegment, ...],
+    matched_trip_id: uuid.UUID | None,
+    snapshot: dict[str, object],
+    normalized_attachments: list[NormalizedAttachment],
+    skipped_attachments: list[str],
+) -> InboundEmailIngestResponse | None:
+    merge_target, matched_by = find_auto_merge_target(
+        db,
+        confirmation_code=fields.confirmation_code,
+        attachment_shas=[item.sha256 for item in normalized_attachments],
+        matched_trip_id=matched_trip_id,
+    )
+    if merge_target is None or matched_by is None:
+        return None
+    source_ref = payload.email_id.strip()[:255] if payload.email_id else None
+    attachments_added = merge_inbound_payload_into_booking(
+        db,
+        merge_target,
+        matched_by=matched_by,
+        matched_trip_id=matched_trip_id,
+        title=fields.title,
+        booking_type=fields.booking_type,
+        provider=fields.provider,
+        confirmation_code=fields.confirmation_code,
+        quoted_cost=fields.quoted_cost,
+        quoted_currency=fields.quoted_currency,
+        source_reference=source_ref or None,
+        notes=_build_booking_notes(payload, skipped_attachments),
+        incoming_snapshot=snapshot,
+        incoming_segments=segments,
+        normalized_attachments=normalized_attachments,
+    )
+    db.commit()
+    db.refresh(merge_target)
+    return InboundEmailIngestResponse(
+        status="merged",
+        duplicate=False,
+        merged=True,
+        booking_id=merge_target.id,
+        consumer_ref=f"booking:{merge_target.id}",
+        trip_id=merge_target.trip_id,
+        booking_status=merge_target.status,
+        attachments_saved=attachments_added,
+        skipped_attachments=skipped_attachments,
+    )
+
+
 def ingest_inbound_email(
     db: Session,
     payload: InboundEmailWebhookPayload,
+    extractor: BookingExtractorPort | None = None,
 ) -> tuple[InboundEmailIngestResponse, bool]:
-    """Ingest an inbound Iris email idempotently, staging a draft booking and attachments."""
+    """Ingest an inbound Iris email idempotently, merging or staging a draft booking."""
     message_id = payload.message_id.strip()
     if not message_id:
         raise DomainValidationError("Inbound email message_id must not be empty.")
@@ -192,16 +301,34 @@ def ingest_inbound_email(
 
     normalized_attachments, skipped_attachments = _process_attachments(payload.attachments)
     pdf_texts = [item.extracted_text for item in normalized_attachments if item.extracted_text]
-    fields = extract_booking_fields(payload, pdf_texts)
+    deterministic = extract_booking_fields(payload, pdf_texts)
+    llm_result = (extractor or NullBookingExtractor()).extract(payload, pdf_texts)
+    fields, segments = _combine_extracted_fields(deterministic, llm_result)
+
     trips = list(db.scalars(select(Trip)))
     matched_trip_id, match_reason = match_trip_by_dates(trips, fields.extracted_dates)
+    snapshot = build_raw_email_snapshot(payload, match_reason, skipped_attachments)
+
+    merged_response = _try_auto_merge(
+        db,
+        payload,
+        fields,
+        segments,
+        matched_trip_id,
+        snapshot,
+        normalized_attachments,
+        skipped_attachments,
+    )
+    if merged_response is not None:
+        return merged_response, False
 
     booking = _build_staged_booking(
         payload,
         message_id,
         fields,
+        segments,
         matched_trip_id,
-        match_reason,
+        snapshot,
         normalized_attachments,
         skipped_attachments,
     )
@@ -209,6 +336,6 @@ def ingest_inbound_email(
         db,
         booking,
         message_id,
-        len(normalized_attachments),
+        len(booking.attachments),
         skipped_attachments,
     )
