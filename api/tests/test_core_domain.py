@@ -367,3 +367,152 @@ def test_checklists_notes_workspace_and_cross_trip_ownership(client: TestClient)
     assert body["checklists"][0]["items"][0]["is_completed"] is True
     assert len(body["travel_notes"]) == 1
     assert body["travel_notes"][0]["is_private"] is True
+
+
+def _seed_leg_backlog_trips(client: TestClient) -> dict[str, str]:
+    trip_a = _create_trip(
+        client,
+        title="Archipelago Loop",
+        slug="archipelago-loop",
+        status="booked",
+        start_date="2027-04-01",
+        end_date="2027-04-03",
+    )
+    trip_b = _create_trip(
+        client,
+        title="Alpine Pass",
+        slug="alpine-pass",
+        status="booked",
+        start_date="2027-05-01",
+        end_date="2027-05-01",
+    )
+    leg_a1 = client.post(
+        f"/trips/{trip_a['id']}/legs",
+        json={
+            "name": "North Bay",
+            "primary_city": "North Bay",
+            "base_timezone": "Pacific/Auckland",
+            "start_date": "2027-04-01",
+            "end_date": "2027-04-02",
+        },
+    ).json()
+    leg_a2 = client.post(
+        f"/trips/{trip_a['id']}/legs",
+        json={
+            "name": "South Cove",
+            "primary_city": "South Cove",
+            "base_timezone": "Pacific/Auckland",
+            "start_date": "2027-04-03",
+            "end_date": "2027-04-03",
+        },
+    ).json()
+    leg_b = client.post(
+        f"/trips/{trip_b['id']}/legs",
+        json={
+            "name": "Summit Lodge",
+            "primary_city": "Summit Lodge",
+            "base_timezone": "Pacific/Auckland",
+            "start_date": "2027-05-01",
+            "end_date": "2027-05-01",
+        },
+    ).json()
+    day_a1 = client.get(f"/trips/{trip_a['id']}/days").json()[0]
+    return {
+        "trip_a_id": str(trip_a["id"]),
+        "leg_a1_id": str(leg_a1["id"]),
+        "leg_a2_id": str(leg_a2["id"]),
+        "leg_b_id": str(leg_b["id"]),
+        "day_a1_id": str(day_a1["id"]),
+    }
+
+
+def test_leg_scoped_backlog_crud_and_filters(client: TestClient) -> None:
+    """Verify itinerary item leg_id CRUD, optional list filtering, and cross-trip 422 guard."""
+    ids = _seed_leg_backlog_trips(client)
+    trip_a_id, leg_a1_id, leg_b_id = ids["trip_a_id"], ids["leg_a1_id"], ids["leg_b_id"]
+
+    leg_res = client.post(
+        f"/trips/{trip_a_id}/itinerary-items",
+        json={"title": "Harbor Kayak", "category": "activity", "status": "idea", "leg_id": leg_a1_id},
+    )
+    assert leg_res.status_code == 201, leg_res.text
+    leg_item = leg_res.json()
+    assert leg_item["leg_id"] == leg_a1_id
+    assert leg_item["day_id"] is None
+
+    wide_res = client.post(
+        f"/trips/{trip_a_id}/itinerary-items",
+        json={"title": "Souvenir Postcards", "category": "other", "status": "idea"},
+    )
+    assert wide_res.status_code == 201
+    assert wide_res.json()["leg_id"] is None
+
+    assert (
+        client.post(
+            f"/trips/{trip_a_id}/itinerary-items",
+            json={"title": "Cross Leg Create", "leg_id": leg_b_id},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.patch(
+            f"/trips/{trip_a_id}/itinerary-items/{leg_item['id']}",
+            json={"leg_id": leg_b_id},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.get(f"/trips/{trip_a_id}/itinerary-items", params={"leg_id": leg_b_id}).status_code
+        == 422
+    )
+
+    filtered = client.get(f"/trips/{trip_a_id}/itinerary-items", params={"leg_id": leg_a1_id})
+    assert filtered.status_code == 200
+    assert [entry["id"] for entry in filtered.json()] == [leg_item["id"]]
+
+
+def test_leg_scoped_backlog_persistence_and_set_null(client: TestClient) -> None:
+    """Verify leg_id persists across schedule/unschedule, clears on null, and sets null on leg delete."""
+    ids = _seed_leg_backlog_trips(client)
+    trip_a_id, leg_a1_id, leg_a2_id, day_a1_id = (
+        ids["trip_a_id"],
+        ids["leg_a1_id"],
+        ids["leg_a2_id"],
+        ids["day_a1_id"],
+    )
+    leg_item = client.post(
+        f"/trips/{trip_a_id}/itinerary-items",
+        json={"title": "Harbor Kayak", "category": "activity", "status": "idea", "leg_id": leg_a1_id},
+    ).json()
+
+    scheduled = client.patch(
+        f"/trips/{trip_a_id}/itinerary-items/{leg_item['id']}",
+        json={"day_id": day_a1_id, "status": "planned"},
+    )
+    assert scheduled.status_code == 200
+    assert scheduled.json()["day_id"] == day_a1_id
+    assert scheduled.json()["leg_id"] == leg_a1_id
+
+    unscheduled = client.patch(
+        f"/trips/{trip_a_id}/itinerary-items/{leg_item['id']}",
+        json={"day_id": None},
+    )
+    assert unscheduled.status_code == 200
+    assert unscheduled.json()["day_id"] is None
+    assert unscheduled.json()["leg_id"] == leg_a1_id
+
+    cleared = client.patch(
+        f"/trips/{trip_a_id}/itinerary-items/{leg_item['id']}",
+        json={"leg_id": None},
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["leg_id"] is None
+
+    leg2_item = client.post(
+        f"/trips/{trip_a_id}/itinerary-items",
+        json={"title": "Cove Picnic", "leg_id": leg_a2_id},
+    ).json()
+    assert client.delete(f"/trips/{trip_a_id}/legs/{leg_a2_id}").status_code == 204
+    items_after = {entry["id"]: entry for entry in client.get(f"/trips/{trip_a_id}/itinerary-items").json()}
+    assert leg2_item["id"] in items_after
+    assert items_after[leg2_item["id"]]["leg_id"] is None

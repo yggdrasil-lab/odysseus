@@ -22,6 +22,7 @@ class ItineraryItemCreate(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     day_id: uuid.UUID | None = None
+    leg_id: uuid.UUID | None = None
     title: str = Field(min_length=1, max_length=250)
     category: ItemCategory = "activity"
     status: ItemStatus = "idea"
@@ -42,6 +43,7 @@ class ItineraryItemUpdate(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     day_id: uuid.UUID | None = None
+    leg_id: uuid.UUID | None = None
     title: str | None = Field(default=None, min_length=1, max_length=250)
     category: ItemCategory | None = None
     status: ItemStatus | None = None
@@ -64,6 +66,7 @@ class ItineraryItemRead(BaseModel):
     id: uuid.UUID
     trip_id: uuid.UUID
     day_id: uuid.UUID | None
+    leg_id: uuid.UUID | None
     title: str
     category: ItemCategory
     status: ItemStatus

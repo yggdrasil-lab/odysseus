@@ -228,6 +228,7 @@ def _register_add_itinerary_item_tool(
         trip_id: str,
         title: str,
         day_id: str | None = None,
+        leg_id: str | None = None,
         category: str = "activity",
         status: str = "idea",
         start_local: str | None = None,
@@ -244,6 +245,7 @@ def _register_add_itinerary_item_tool(
             parsed_trip_id = _parse_uuid(trip_id, "trip_id")
             payload = ItineraryItemCreate(
                 day_id=_parse_optional_uuid(day_id, "day_id"),
+                leg_id=_parse_optional_uuid(leg_id, "leg_id"),
                 title=title,
                 category=category,  # type: ignore[arg-type]
                 status=status,  # type: ignore[arg-type]

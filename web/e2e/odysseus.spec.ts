@@ -210,6 +210,7 @@ async function mockOdysseusApi(
       id: '44444444-4444-4444-8444-444444444401',
       trip_id: trip.id,
       day_id: days[0].id,
+      leg_id: null,
       title: 'Morning Harbor Ferry',
       category: 'transit',
       status: 'confirmed',
@@ -231,6 +232,7 @@ async function mockOdysseusApi(
       id: '44444444-4444-4444-8444-444444444402',
       trip_id: trip.id,
       day_id: null,
+      leg_id: null,
       title: 'Night Market Tasting',
       category: 'food',
       status: 'idea',
@@ -245,6 +247,28 @@ async function mockOdysseusApi(
       sync_to_chronos: false,
       sort_order: 1,
       notes: null,
+      created_at: '2027-01-01T00:00:00Z',
+      updated_at: '2027-01-01T00:00:00Z',
+    },
+    {
+      id: '44444444-4444-4444-8444-444444444403',
+      trip_id: trip.id,
+      day_id: null,
+      leg_id: legs[0].id,
+      title: 'Waterfront Tram Loop',
+      category: 'transit',
+      status: 'idea',
+      start_local: null,
+      start_tz: null,
+      end_local: null,
+      end_tz: null,
+      start_utc: null,
+      end_utc: null,
+      place_label: 'Harbor Pier 2',
+      place_id: places[0].id,
+      sync_to_chronos: false,
+      sort_order: 2,
+      notes: 'Scenic sunset ride',
       created_at: '2027-01-01T00:00:00Z',
       updated_at: '2027-01-01T00:00:00Z',
     },
@@ -1022,6 +1046,7 @@ async function mockOdysseusApi(
         id: `44444444-4444-4444-8444-${Date.now().toString().slice(-12)}`,
         trip_id: trip.id,
         day_id: body.day_id ?? null,
+        leg_id: body.leg_id ?? null,
         title: String(body.title ?? 'New Item'),
         category: String(body.category ?? 'activity'),
         status: String(body.status ?? 'planned'),
@@ -1041,6 +1066,18 @@ async function mockOdysseusApi(
       }
       items.push(created as (typeof items)[number])
       await route.fulfill({ status: 201, json: created })
+      return
+    }
+    const itemPatchMatch = path.match(new RegExp(`^/trips/${trip.id}/itinerary-items/([^/]+)$`))
+    if (itemPatchMatch && req.method() === 'PATCH') {
+      const body = req.postDataJSON() as Record<string, unknown>
+      const target = items.find((entry) => entry.id === itemPatchMatch[1])
+      if (!target) {
+        await route.fulfill({ status: 404, json: { detail: 'Item not found' } })
+        return
+      }
+      Object.assign(target, body)
+      await route.fulfill({ status: 200, json: target })
       return
     }
     if (path === '/bookings/unassigned' && req.method() === 'GET') {
@@ -1170,6 +1207,14 @@ test.describe('Desktop Visual Inspection - Wave 3 Bookings & MapLibre', () => {
     await expect(desktop.getByRole('heading', { name: 'Pacific Explorer' })).toBeVisible()
     await expect(desktop.getByTestId('map-preview-panel')).toBeVisible()
     await expect(desktop.getByTestId('day-card-2027-01-13')).toContainText('Arrival: Pacific Air AKL to HND')
+    const desktopLegBacklog = desktop.getByTestId('leg-backlog-card-22222222-2222-4222-8222-222222222201')
+    await expect(desktopLegBacklog).toContainText('Waterfront Tram Loop')
+    await desktopLegBacklog.getByRole('button', { name: /Harbor City Ideas/i }).click()
+    await expect(desktopLegBacklog.getByRole('button', { name: /Harbor City Ideas/i })).toHaveAttribute('aria-expanded', 'false')
+    await desktopLegBacklog.getByRole('button', { name: /Harbor City Ideas/i }).click()
+    await expect(desktopLegBacklog.getByRole('button', { name: /Harbor City Ideas/i })).toHaveAttribute('aria-expanded', 'true')
+    await expect(desktop.locator('#section-backlog')).toContainText('Night Market Tasting')
+    await expect(desktop.locator('#section-backlog')).not.toContainText('Waterfront Tram Loop')
     await expect(desktop.getByText('ODYS99').first()).toBeVisible()
     await expect(desktop.getByText('680 m · 9 min · walk')).toBeVisible()
     await assertNoHorizontalOverflow(page)
@@ -1291,6 +1336,12 @@ for (const platform of MOBILE_PLATFORMS) {
       await expect(bottomNav).toBeVisible()
       await expect(mobile).toBeVisible()
       await expect(mobile.getByTestId('day-card-2027-01-13')).toContainText('Arrival: Pacific Air AKL to HND')
+      const mobileLegBacklog = mobile.getByTestId('leg-backlog-card-22222222-2222-4222-8222-222222222201')
+      await expect(mobileLegBacklog).toContainText('Waterfront Tram Loop')
+      await assertMinTouchHeight(mobileLegBacklog.getByRole('button', { name: /Harbor City Ideas/i }))
+      await assertMinTouchHeight(mobileLegBacklog.getByRole('button', { name: /\+ Add idea/i }))
+      await expect(mobile.locator('#section-backlog')).toContainText('Night Market Tasting')
+      await expect(mobile.locator('#section-backlog')).not.toContainText('Waterfront Tram Loop')
       await assertNoHorizontalOverflow(page)
       await assertHeaderFitsViewport(page)
       await assertMinTouchHeight(mobile.getByRole('button', { name: 'Add Activity' }))

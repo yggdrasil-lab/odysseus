@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import uuid
 
 from app.schemas.bookings import AttachmentRead, BookingRead, BookingSegmentRead
+from app.schemas.places import PlaceRead
 from app.schemas.planning import (
     ChecklistRead,
     ItineraryItemRead,
@@ -187,19 +188,46 @@ def _format_itinerary_section(workspace: TripWorkspaceRead) -> list[str]:
     return lines
 
 
+def _format_backlog_item_line(item: ItineraryItemRead) -> str:
+    place_str = f" @ {item.place_label}" if item.place_label else ""
+    return f"- [Idea] **{item.title}** ({item.category}){place_str}"
+
+
+def _format_backlog_place_line(place: PlaceRead) -> str:
+    addr = f" - {place.address}" if place.address else ""
+    return f"- [Place] **{place.name}** ({place.category}){addr}"
+
+
 def _format_backlog_section(workspace: TripWorkspaceRead) -> list[str]:
     lines = ["## Backlog Places & Ideas", ""]
     backlog_items = [item for item in workspace.itinerary_items if item.day_id is None]
     backlog_places = [place for place in workspace.places if place.is_backlog]
     if not backlog_items and not backlog_places:
         return [*lines, "_No backlog places or ideas._", ""]
-    for item in backlog_items:
-        place_str = f" @ {item.place_label}" if item.place_label else ""
-        lines.append(f"- [Idea] **{item.title}** ({item.category}){place_str}")
-    for place in backlog_places:
-        addr = f" - {place.address}" if place.address else ""
-        lines.append(f"- [Place] **{place.name}** ({place.category}){addr}")
-    lines.append("")
+    legs_by_id = {leg.id: leg for leg in workspace.legs}
+    has_leg_scoped = any(item.leg_id is not None and item.leg_id in legs_by_id for item in backlog_items)
+    if not has_leg_scoped:
+        lines.extend(_format_backlog_item_line(item) for item in backlog_items)
+        lines.extend(_format_backlog_place_line(place) for place in backlog_places)
+        lines.append("")
+        return lines
+
+    for leg in sorted(workspace.legs, key=lambda entry: (entry.sort_order, entry.start_date)):
+        leg_items = [item for item in backlog_items if item.leg_id == leg.id]
+        if not leg_items:
+            continue
+        lines.append(f"### {leg.name}")
+        lines.extend(_format_backlog_item_line(item) for item in leg_items)
+        lines.append("")
+
+    trip_wide_items = [
+        item for item in backlog_items if item.leg_id is None or item.leg_id not in legs_by_id
+    ]
+    if trip_wide_items or backlog_places:
+        lines.append("### Trip-Wide")
+        lines.extend(_format_backlog_item_line(item) for item in trip_wide_items)
+        lines.extend(_format_backlog_place_line(place) for place in backlog_places)
+        lines.append("")
     return lines
 
 

@@ -15,6 +15,7 @@ function makeItem(overrides: Partial<ItineraryItem>): ItineraryItem {
     id: 'item-1',
     trip_id: 'trip-1',
     day_id: 'day-1',
+    leg_id: null,
     title: 'Harbor Ferry',
     category: 'transit',
     status: 'planned',

@@ -114,6 +114,7 @@ function makeSharedTripView(options?: { includeAttachments?: boolean }): SharedT
         id: 'item-1',
         trip_id: trip.id,
         day_id: 'day-1',
+        leg_id: null,
         title: 'Harbor Walk',
         category: 'activity',
         status: 'confirmed',

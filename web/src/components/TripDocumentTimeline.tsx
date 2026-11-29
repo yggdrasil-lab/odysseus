@@ -45,6 +45,8 @@ import type {
   TripStatus,
 } from '../types'
 import { DayPhotoStrip, ImmichStatusBanner } from './DayPhotoStrip'
+import { LegBacklogCard } from './LegBacklogCard'
+import { anchorLegsToDays, partitionBacklogItems } from '../utils/backlog'
 
 type TimelineTrip = Trip | SharedTripSummary
 type TimelineBooking = Booking | SharedBooking
@@ -79,7 +81,7 @@ export interface TripDocumentTimelineProps {
   onSelectTrip: (tripId: string) => void
   onOpenNewTrip: () => void
   onOpenNewLeg: () => void
-  onOpenNewItem: (defaultDayId: string | null) => void
+  onOpenNewItem: (target: { dayId: string | null; legId: string | null }) => void
   onOpenChronosSync?: () => void
   onOpenTripSettings?: () => void
   onExportMarkdown?: () => Promise<string>
@@ -506,7 +508,7 @@ const DayCard: React.FC<{
   readOnly: boolean
   companionMode: boolean
   chronosSyncEnabled: boolean
-  onOpenNewItem: (dayId: string) => void
+  onOpenNewItem: (target: { dayId: string | null; legId: string | null }) => void
   onToggleItemDone: (item: ItineraryItem) => Promise<void>
   onToggleItemChronosSync?: (item: ItineraryItem) => Promise<void>
   onMoveToBacklog: (itemId: string) => Promise<void>
@@ -558,7 +560,7 @@ const DayCard: React.FC<{
           disabled={readOnly}
           className="min-h-[44px] sm:min-h-[34px]"
           icon={<Plus className="w-3.5 h-3.5" />}
-          onClick={() => onOpenNewItem(day.id)}
+          onClick={() => onOpenNewItem({ dayId: day.id, legId: null })}
         >
           Add to Day
         </Button>
@@ -717,59 +719,77 @@ const TimelineDaysSection: React.FC<{
   days: Day[]
   legs: Leg[]
   items: ItineraryItem[]
+  byLegId: Map<string, ItineraryItem[]>
   segmentsByDate: Map<string, DaySegmentEntry[]>
   photosByDayId: Map<string, ImmichPhotoItem[]>
   placesById: Map<string, Place>
   readOnly: boolean
   companionMode: boolean
   chronosSyncEnabled: boolean
-  onOpenNewItem: (dayId: string | null) => void
+  onOpenNewItem: (target: { dayId: string | null; legId: string | null }) => void
   onToggleItemDone: (item: ItineraryItem) => Promise<void>
   onToggleItemChronosSync?: (item: ItineraryItem) => Promise<void>
   onMoveItemDay: (itemId: string, dayId: string | null) => Promise<void>
   onDeleteItem: (itemId: string) => Promise<void>
-}> = (p) => (
-  <GlassCard id="section-timeline" tone="glass" padding="md" className="space-y-4">
-    <SectionHeader
-      title="Chronological Timeline"
-      subtitle="Flat Trip days with overlapping Leg chapters and event-local wall-clock times"
-      icon={<CalendarDays className="w-4 h-4" />}
-      variant="brand"
-      actions={
-        !p.companionMode ? (
-          <Button variant="brand" size="sm" disabled={p.readOnly} className="min-h-[44px]" icon={<Plus className="w-3.5 h-3.5" />} onClick={() => p.onOpenNewItem(p.days[0]?.id ?? null)}>
-            Add Activity
-          </Button>
-        ) : undefined
-      }
+}> = (p) => {
+  const { anchoredBeforeDayId, unanchoredLegs } = anchorLegsToDays(p.legs, p.days, p.byLegId)
+  const renderLegCard = (leg: Leg) => (
+    <LegBacklogCard
+      key={`leg-backlog-${leg.id}`} leg={leg} items={p.byLegId.get(leg.id) ?? []}
+      days={p.days} placesById={p.placesById} readOnly={p.readOnly} companionMode={p.companionMode}
+      onOpenNewItem={p.onOpenNewItem} onMoveItemDay={p.onMoveItemDay} onDeleteItem={p.onDeleteItem}
     />
-    {p.days.length === 0 ? (
-      <EmptyState title="No calendar days provisioned" description="Set trip dates or add a destination Leg to generate chronological Day buckets." />
-    ) : (
-      <div className="space-y-3">
-        {p.days.map((day) => (
-          <DayCard
-            key={day.id} day={day} coveringLegs={legsCoveringDate(p.legs, day.date)}
-            dayItems={p.items.filter((item) => item.day_id === day.id)}
-            daySegments={p.segmentsByDate.get(day.date) ?? []}
-            dayPhotos={p.photosByDayId.get(day.id) ?? []}
-            placesById={p.placesById}
-            readOnly={p.readOnly} companionMode={p.companionMode} chronosSyncEnabled={p.chronosSyncEnabled}
-            onOpenNewItem={p.onOpenNewItem} onToggleItemDone={p.onToggleItemDone}
-            onToggleItemChronosSync={p.onToggleItemChronosSync}
-            onMoveToBacklog={(itemId) => p.onMoveItemDay(itemId, null)} onDeleteItem={p.onDeleteItem}
-          />
-        ))}
-      </div>
-    )}
-  </GlassCard>
-)
+  )
+  return (
+    <GlassCard id="section-timeline" tone="glass" padding="md" className="space-y-4">
+      <SectionHeader
+        title="Chronological Timeline"
+        subtitle="Flat Trip days with overlapping Leg chapters and event-local wall-clock times"
+        icon={<CalendarDays className="w-4 h-4" />}
+        variant="brand"
+        actions={
+          !p.companionMode ? (
+            <Button variant="brand" size="sm" disabled={p.readOnly} className="min-h-[44px]" icon={<Plus className="w-3.5 h-3.5" />} onClick={() => p.onOpenNewItem({ dayId: p.days[0]?.id ?? null, legId: null })}>
+              Add Activity
+            </Button>
+          ) : undefined
+        }
+      />
+      {p.days.length === 0 ? (
+        <div className="space-y-3">
+          <EmptyState title="No calendar days provisioned" description="Set trip dates or add a destination Leg to generate chronological Day buckets." />
+          {unanchoredLegs.map(renderLegCard)}
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {p.days.map((day) => (
+            <React.Fragment key={day.id}>
+              {(anchoredBeforeDayId.get(day.id) ?? []).map(renderLegCard)}
+              <DayCard
+                day={day} coveringLegs={legsCoveringDate(p.legs, day.date)}
+                dayItems={p.items.filter((item) => item.day_id === day.id)}
+                daySegments={p.segmentsByDate.get(day.date) ?? []}
+                dayPhotos={p.photosByDayId.get(day.id) ?? []}
+                placesById={p.placesById}
+                readOnly={p.readOnly} companionMode={p.companionMode} chronosSyncEnabled={p.chronosSyncEnabled}
+                onOpenNewItem={p.onOpenNewItem} onToggleItemDone={p.onToggleItemDone}
+                onToggleItemChronosSync={p.onToggleItemChronosSync}
+                onMoveToBacklog={(itemId) => p.onMoveItemDay(itemId, null)} onDeleteItem={p.onDeleteItem}
+              />
+            </React.Fragment>
+          ))}
+          {unanchoredLegs.map(renderLegCard)}
+        </div>
+      )}
+    </GlassCard>
+  )
+}
 
 export const TripDocumentTimeline: React.FC<TripDocumentTimelineProps> = (props) => {
   const readOnly = Boolean(props.readOnly)
   const companionMode = Boolean(props.companionMode)
   const chronosSyncEnabled = 'chronos_sync_enabled' in props.trip && Boolean(props.trip.chronos_sync_enabled)
-  const backlogItems = props.items.filter((item) => item.day_id === null)
+  const { byLegId, tripWide } = partitionBacklogItems(props.items, props.legs)
   const placesById = new Map((props.places ?? []).map((p) => [p.id, p]))
   const segmentsByDate = buildDaySegmentsMap(props.bookings ?? [])
   const photosByDayId = new Map((props.tripPhotos?.days ?? []).map((entry) => [entry.day_id, entry.photos]))
@@ -789,15 +809,15 @@ export const TripDocumentTimeline: React.FC<TripDocumentTimelineProps> = (props)
         onRetry={props.onRetryTripPhotos ?? (() => {})}
       />
       <TimelineDaysSection
-        days={props.days} legs={props.legs} items={props.items} segmentsByDate={segmentsByDate}
+        days={props.days} legs={props.legs} items={props.items} byLegId={byLegId} segmentsByDate={segmentsByDate}
         photosByDayId={photosByDayId} placesById={placesById}
         readOnly={readOnly} companionMode={companionMode} chronosSyncEnabled={chronosSyncEnabled}
         onOpenNewItem={props.onOpenNewItem} onToggleItemDone={props.onToggleItemDone}
         onToggleItemChronosSync={props.onToggleItemChronosSync} onMoveItemDay={props.onMoveItemDay} onDeleteItem={props.onDeleteItem}
       />
       <BacklogSectionCard
-        backlogItems={backlogItems} days={props.days} readOnly={readOnly} companionMode={companionMode}
-        onOpenNewItem={() => props.onOpenNewItem(null)} onMoveItemDay={props.onMoveItemDay} onDeleteItem={props.onDeleteItem}
+        backlogItems={tripWide} days={props.days} readOnly={readOnly} companionMode={companionMode}
+        onOpenNewItem={() => props.onOpenNewItem({ dayId: null, legId: null })} onMoveItemDay={props.onMoveItemDay} onDeleteItem={props.onDeleteItem}
       />
     </div>
   )

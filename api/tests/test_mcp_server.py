@@ -456,6 +456,20 @@ def test_mcp_additive_write_tools_and_idempotent_checklist_upsert(
     assert created_item["title"] == "Lunch at Nishiki Market"
     assert created_item["start_utc"] is not None
 
+    _, created_leg_idea = _call_tool(
+        client,
+        "odysseus_add_itinerary_item",
+        {
+            "trip_id": trip_id,
+            "leg_id": leg_id,
+            "title": "Philosopher's Path Stroll",
+            "category": "activity",
+            "status": "idea",
+        },
+    )
+    assert created_leg_idea["leg_id"] == leg_id
+    assert created_leg_idea["day_id"] is None
+
     _, created_note = _call_tool(
         client,
         "odysseus_add_travel_note",

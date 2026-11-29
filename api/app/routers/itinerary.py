@@ -15,12 +15,13 @@ router = APIRouter(prefix="/trips/{trip_id}/itinerary-items", tags=["Itinerary"]
 @router.get("", response_model=list[ItineraryItemRead])
 def list_itinerary_items(
     trip_id: uuid.UUID,
+    leg_id: uuid.UUID | None = None,
     db: Session = Depends(get_db),
 ) -> list[ItineraryItemRead]:
     """List scheduled and backlog itinerary items for a trip."""
     return [
         ItineraryItemRead.model_validate(item)
-        for item in itinerary_service.list_itinerary_items(db, trip_id)
+        for item in itinerary_service.list_itinerary_items(db, trip_id, leg_id=leg_id)
     ]
 
 
