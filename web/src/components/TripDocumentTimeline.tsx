@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import {
+  BedDouble,
   CalendarCheck2,
   CalendarDays,
   Check,
@@ -10,6 +11,7 @@ import {
   FileText,
   Inbox,
   Link2,
+  LogOut,
   MapPin,
   PlaneLanding,
   PlaneTakeoff,
@@ -30,6 +32,7 @@ import {
 import type {
   Booking,
   BookingSegment,
+  BookingType,
   Day,
   ImmichPhotoItem,
   ItineraryItem,
@@ -93,13 +96,61 @@ interface DaySegmentEntry {
   kind: 'departure' | 'arrival'
 }
 
+interface TimelineSegmentDisplay {
+  title: string
+  routeText: string
+  badgeLabel: string | null
+  badgeVariant: StatusBadgeVariant
+}
+
+function formatTimelineSegmentDisplay(
+  booking: TimelineBooking,
+  segment: BookingSegment,
+  kind: 'departure' | 'arrival',
+): TimelineSegmentDisplay {
+  const origin = segment.origin_code ?? segment.origin_label
+  const dest = segment.destination_code ?? segment.destination_label
+  if (booking.booking_type === 'lodging') {
+    const isCheckIn = kind === 'departure'
+    const nights = segment.day_offset > 0
+      ? `${segment.day_offset} ${segment.day_offset === 1 ? 'night' : 'nights'}`
+      : null
+    return {
+      title: isCheckIn ? `Check-in: ${booking.title}` : `Check-out: ${booking.title}`,
+      routeText: isCheckIn ? origin : dest,
+      badgeLabel: isCheckIn ? nights : null,
+      badgeVariant: 'info',
+    }
+  }
+  return {
+    title: kind === 'arrival' ? `Arrival: ${booking.title}` : booking.title,
+    routeText: `${origin} -> ${dest}`,
+    badgeLabel: segment.day_offset > 0 ? `+${segment.day_offset}` : null,
+    badgeVariant: 'warning',
+  }
+}
+
+function renderSegmentTimelineIcon(bookingType: BookingType, kind: 'departure' | 'arrival'): React.ReactNode {
+  if (bookingType === 'lodging') {
+    return kind === 'departure' ? (
+      <BedDouble className="w-3.5 h-3.5 text-accent shrink-0" />
+    ) : (
+      <LogOut className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+    )
+  }
+  return kind === 'departure' ? (
+    <PlaneTakeoff className="w-3.5 h-3.5 text-accent shrink-0" />
+  ) : (
+    <PlaneLanding className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+  )
+}
+
 const SegmentTimelineRow: React.FC<{ entry: DaySegmentEntry; chronosSyncEnabled: boolean }> = ({
   entry,
   chronosSyncEnabled,
 }) => {
   const { booking, segment, kind } = entry
-  const origin = segment.origin_code ?? segment.origin_label
-  const dest = segment.destination_code ?? segment.destination_label
+  const display = formatTimelineSegmentDisplay(booking, segment, kind)
   const timeText =
     kind === 'departure'
       ? formatSegmentWallClock(segment.departure_local, segment.departure_utc, segment.departure_tz)
@@ -111,20 +162,12 @@ const SegmentTimelineRow: React.FC<{ entry: DaySegmentEntry; chronosSyncEnabled:
       className="flex flex-wrap items-center justify-between gap-2 rounded-ui-control bg-card/65 border border-sky-500/30 px-3 py-2 text-xs"
     >
       <div className="flex flex-wrap items-center gap-2 min-w-0">
-        {kind === 'departure' ? (
-          <PlaneTakeoff className="w-3.5 h-3.5 text-accent shrink-0" />
-        ) : (
-          <PlaneLanding className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-        )}
-        <span className="font-semibold text-foreground truncate">
-          {kind === 'arrival' ? `Arrival: ${booking.title}` : booking.title}
-        </span>
-        <span className="font-mono text-[11px] text-muted">
-          {origin} -&gt; {dest}
-        </span>
-        {segment.day_offset > 0 && (
-          <StatusBadge label={`+${segment.day_offset}`} variant="warning" size="xs" showDot={false} />
-        )}
+        {renderSegmentTimelineIcon(booking.booking_type, kind)}
+        <span className="font-semibold text-foreground truncate">{display.title}</span>
+        <span className="font-mono text-[11px] text-muted">{display.routeText}</span>
+        {display.badgeLabel ? (
+          <StatusBadge label={display.badgeLabel} variant={display.badgeVariant} size="xs" showDot={false} />
+        ) : null}
         {Boolean(booking.confirmation_code) && (
           <span className="px-1.5 py-0.5 rounded bg-background border border-border font-mono text-[10px] text-accent">
             {booking.confirmation_code}
