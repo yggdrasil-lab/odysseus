@@ -370,7 +370,7 @@ export const BookingsHubSection: React.FC<BookingsHubSectionProps> = (props) => 
   const unattachedFiles = attachmentsByBooking.get('__trip__') ?? []
 
   return (
-    <GlassCard id="section-bookings" tone="glass" padding="md" className="space-y-4">
+    <GlassCard id="section-bookings" tone="glass" padding="md" className="scroll-mt-20 space-y-4">
       <SectionHeader
         title="Bookings & Confirmations"
         subtitle={companionMode ? 'Shared travel reservations and departure timings' : 'Flights, ferries, lodging vouchers, PNR codes, and PDF attachments'}

@@ -336,7 +336,7 @@ const LegChaptersList: React.FC<{ legs: Leg[]; readOnly: boolean; companionMode:
           <div
             key={leg.id}
             id={`leg-${leg.id}`}
-            className="rounded-ui-control bg-background/60 border border-border/80 px-3 py-2.5 space-y-1"
+            className="scroll-mt-20 rounded-ui-control bg-background/60 border border-border/80 px-3 py-2.5 space-y-1"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
@@ -462,7 +462,7 @@ const TripOverviewCard: React.FC<{
   const vaultNotePath = !companionMode && 'vault_note_path' in trip ? trip.vault_note_path : null
 
   return (
-    <GlassCard id="section-overview" tone="glass" padding="md" className="space-y-4">
+    <GlassCard id="section-overview" tone="glass" padding="md" className="scroll-mt-20 space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="space-y-1 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -614,7 +614,7 @@ const BacklogSectionCard: React.FC<{
   onMoveItemDay: (itemId: string, dayId: string | null) => Promise<void>
   onDeleteItem: (itemId: string) => Promise<void>
 }> = ({ backlogItems, days, readOnly, companionMode, onOpenNewItem, onMoveItemDay, onDeleteItem }) => (
-  <GlassCard id="section-backlog" tone="glass" padding="md" className="space-y-3">
+  <GlassCard id="section-backlog" tone="glass" padding="md" className="scroll-mt-20 space-y-3">
     <SectionHeader
       title="Idea Backlog"
       subtitle="Unscheduled activities ready to slot onto any Trip day"
@@ -741,7 +741,7 @@ const TimelineDaysSection: React.FC<{
     />
   )
   return (
-    <GlassCard id="section-timeline" tone="glass" padding="md" className="space-y-4">
+    <GlassCard id="section-timeline" tone="glass" padding="md" className="scroll-mt-20 space-y-4">
       <SectionHeader
         title="Chronological Timeline"
         subtitle="Flat Trip days with overlapping Leg chapters and event-local wall-clock times"
