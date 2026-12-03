@@ -221,7 +221,7 @@ const ChecklistsCard: React.FC<{
   onToggleChecklistItem: (checklistId: string, item: ChecklistItem) => Promise<void>
   onDeleteChecklistItem: (checklistId: string, itemId: string) => Promise<void>
 }> = ({ checklists, legsById, readOnly, companionMode, onOpenNewChecklist, onAddChecklistItem, onToggleChecklistItem, onDeleteChecklistItem }) => (
-  <GlassCard id="section-checklists" tone="glass" padding="md" className="space-y-4">
+  <GlassCard id="section-checklists" tone="glass" padding="md" className="scroll-mt-20 space-y-4">
     <SectionHeader
       title="Checklists"
       subtitle="Packing, prep, shopping, and custom trip lists"
@@ -264,7 +264,7 @@ const TravelNotesCard: React.FC<{
   onOpenNewNote: () => void
   onDeleteNote: (noteId: string) => Promise<void>
 }> = ({ notes, legsById, readOnly, companionMode, onOpenNewNote, onDeleteNote }) => (
-  <GlassCard id="section-notes" tone="glass" padding="md" className="space-y-4">
+  <GlassCard id="section-notes" tone="glass" padding="md" className="scroll-mt-20 space-y-4">
     <SectionHeader
       title="Travel Notes"
       subtitle={companionMode ? 'Shared trip memos and arrival notes' : 'Shared context and private traveler memos'}

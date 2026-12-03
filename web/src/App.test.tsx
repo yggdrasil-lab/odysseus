@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import '@testing-library/jest-dom/vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -1802,5 +1804,43 @@ describe('Ticket 11 Immich Photo Strip & One-Way Markdown Export', () => {
 
     const noteBodyEl = screen.getByText(note.body)
     expect(noteBodyEl).toHaveClass('break-words')
+  })
+})
+
+describe('Ticket 26 - Desktop Scroll CSS & Jump-Target Offsets', () => {
+  it('keeps overflow-x: hidden on html only so body overflow propagates to the viewport', () => {
+    const css = fs.readFileSync(path.resolve(__dirname, 'index.css'), 'utf8')
+    const htmlBlock = css.match(/html\s*\{[^}]*\}/)?.[0] ?? ''
+    const bodyBlock = css.match(/body\s*\{[^}]*\}/)?.[0] ?? ''
+
+    expect(htmlBlock).toContain('overflow-x: hidden;')
+    expect(htmlBlock).toContain('overscroll-behavior-y: none;')
+    expect(bodyBlock).toContain('overscroll-behavior-y: none;')
+    expect(bodyBlock).not.toContain('overflow-x')
+  })
+
+  it('applies scroll-mt-20 across all nine desktop section and leg jump targets', async () => {
+    const adapter = createSyntheticAdapter()
+    render(<App adapter={adapter} offlineStorage={new InMemoryOfflineStorageAdapter()} />)
+
+    await screen.findAllByRole('heading', { name: 'Pacific Explorer' })
+    const desktop = screen.getByTestId('desktop-workspace')
+    const selectors = [
+      '#section-overview',
+      '#leg-leg-1',
+      '#section-timeline',
+      '#section-backlog',
+      '#section-bookings',
+      '#section-places',
+      '#section-checklists',
+      '#section-notes',
+      '#section-budget',
+    ]
+
+    for (const selector of selectors) {
+      const target = desktop.querySelector(selector)
+      expect(target, `Expected ${selector} inside desktop workspace`).not.toBeNull()
+      expect(target).toHaveClass('scroll-mt-20')
+    }
   })
 })

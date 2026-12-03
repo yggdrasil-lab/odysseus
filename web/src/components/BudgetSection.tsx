@@ -270,7 +270,7 @@ export const BudgetSection: React.FC<BudgetSectionProps> = (props) => {
   const plutusLive = !isOffline && !budgetError && Boolean(budgetSummary?.plutus_available)
 
   return (
-    <GlassCard id="section-budget" data-testid="budget-section" tone="glass" padding="md" className="space-y-4">
+    <GlassCard id="section-budget" data-testid="budget-section" tone="glass" padding="md" className="scroll-mt-20 space-y-4">
       <BudgetHeader plutusTag={plutusTag} midasUrl={budgetSummary?.midas_url ?? null} isOffline={isOffline} isLoading={budgetLoading} onRefresh={props.onRefreshBudget} />
       <BudgetStatusBanners isOffline={isOffline} configuredBudget={effectiveBudget} budgetError={budgetError} budgetSummary={budgetSummary} onRefresh={props.onRefreshBudget} />
       {budgetLoading && !budgetSummary && !isOffline && (

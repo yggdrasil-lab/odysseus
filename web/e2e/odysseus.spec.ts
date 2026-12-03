@@ -1664,3 +1664,69 @@ for (const platform of MOBILE_PLATFORMS) {
     })
   })
 }
+
+async function assertStickyDesktopPanes(page: Page, desktop: Locator) {
+  const headerBox = await page.locator('header').first().boundingBox()
+  const railBox = await desktop.getByRole('complementary', { name: 'Trip Section Navigation' }).boundingBox()
+  const mapBox = await desktop.getByTestId('map-preview-panel').boundingBox()
+
+  expect(headerBox).not.toBeNull()
+  expect(headerBox!.y).toBeGreaterThanOrEqual(-1)
+  expect(headerBox!.y).toBeLessThanOrEqual(5)
+  expect(railBox).not.toBeNull()
+  expect(railBox!.y).toBeGreaterThanOrEqual(64)
+  expect(railBox!.y).toBeLessThanOrEqual(100)
+  expect(mapBox).not.toBeNull()
+  expect(mapBox!.y).toBeGreaterThanOrEqual(64)
+  expect(mapBox!.y).toBeLessThanOrEqual(100)
+}
+
+test.describe('Ticket 26 - Desktop Wheel Scroll, Sticky Panes & Jump Rail', () => {
+  test('scrolls body with mouse wheel, keeps header/rail/map sticky, and offsets jump-rail anchors', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await mockOdysseusApi(page)
+    await page.goto('/')
+
+    const desktop = page.getByTestId('desktop-workspace')
+    await expect(desktop).toBeVisible()
+    await expect(desktop.locator('#section-budget')).toBeVisible()
+
+    const bodyOverflowY = await page.evaluate(() => getComputedStyle(document.body).overflowY)
+    expect(bodyOverflowY).toBe('visible')
+
+    const overviewBox = await desktop.locator('#section-overview').boundingBox()
+    expect(overviewBox).not.toBeNull()
+    await page.mouse.move(overviewBox!.x + overviewBox!.width / 2, overviewBox!.y + overviewBox!.height / 2)
+    await page.mouse.wheel(0, 600)
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(400)
+    await assertStickyDesktopPanes(page, desktop)
+
+    const rail = desktop.locator('aside[aria-label="Trip Section Navigation"]')
+    await rail.locator('a[href="#section-bookings"]').click()
+    await expect.poll(() => page.evaluate(() => {
+      const el = document.querySelector('[data-testid="desktop-workspace"] #section-bookings')
+      return el ? el.getBoundingClientRect().top : -1
+    })).toBeGreaterThanOrEqual(64)
+    await expect.poll(() => page.evaluate(() => {
+      const el = document.querySelector('[data-testid="desktop-workspace"] #section-bookings')
+      return el ? el.getBoundingClientRect().top : 9999
+    })).toBeLessThanOrEqual(240)
+    const bookingsScrollY = await page.evaluate(() => window.scrollY)
+    expect(bookingsScrollY).toBeGreaterThan(0)
+
+    await rail.locator('a[href="#section-budget"]').click()
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(bookingsScrollY)
+    await expect.poll(() => page.evaluate(() => {
+      const el = document.querySelector('[data-testid="desktop-workspace"] #section-budget')
+      return el ? el.getBoundingClientRect().top : -1
+    })).toBeGreaterThanOrEqual(64)
+    await expect.poll(() => page.evaluate(() => {
+      const el = document.querySelector('[data-testid="desktop-workspace"] #section-budget')
+      return el ? el.getBoundingClientRect().top : 9999
+    })).toBeLessThan(900)
+
+    await assertNoHorizontalOverflow(page)
+    await page.waitForTimeout(250)
+    await page.screenshot({ path: 'screenshots/desktop/12-desktop-scroll-sticky.png' })
+  })
+})

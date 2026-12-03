@@ -540,7 +540,7 @@ export const MapLibrePanel: React.FC<MapLibrePanelProps> = (props) => {
   const activeDayId = props.selectedDayId || props.days[0]?.id || ''
 
   return (
-    <GlassCard id="section-places" tone="glass" padding="md" className="space-y-3.5 lg:sticky lg:top-20" data-testid="map-preview-panel">
+    <GlassCard id="section-places" tone="glass" padding="md" className="scroll-mt-20 space-y-3.5 lg:sticky lg:top-20" data-testid="map-preview-panel">
       <SectionHeader
         title="Aegean Atlas"
         subtitle={companionMode ? 'Shared MapLibre pins and day route estimates' : 'MapLibre vector pins, day routes, and zero-key Place entry'}

@@ -13,7 +13,6 @@
     padding: 0;
     min-height: 100vh;
     min-height: 100dvh;
-    overflow-x: hidden;
     overscroll-behavior-y: none;
     background-color: rgb(var(--ui-bg));
     background-image: var(--ui-bg-image);
