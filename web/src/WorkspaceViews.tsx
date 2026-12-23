@@ -5,10 +5,41 @@ import { BudgetSection } from './components/BudgetSection'
 import { ChecklistsAndNotesSection } from './components/ChecklistsAndNotesSection'
 import { InboundBookingsInbox } from './components/InboundBookingsInbox'
 import { LeftJumpRail } from './components/LeftJumpRail'
-import { MapLibrePanel } from './components/MapLibrePanel'
 import { TripDocumentTimeline } from './components/TripDocumentTimeline'
 import type { useOdysseusWorkspace } from './hooks/useOdysseusWorkspace'
 import type { Attachment, Booking, ItineraryItem, MapScope, MobileTab, Place, SharedAttachment, TripWorkspace } from './types'
+
+const MapLibrePanel = React.lazy(() =>
+  import('./components/MapLibrePanel').then((m) => ({ default: m.MapLibrePanel })),
+)
+
+const MAP_LOADING_FALLBACK = (
+  <div className="flex h-full items-center justify-center text-sm text-zinc-400">
+    Loading map...
+  </div>
+)
+
+const DESKTOP_MEDIA_QUERY = '(min-width: 1024px)'
+
+function readIsDesktopViewport(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true
+  return window.matchMedia(DESKTOP_MEDIA_QUERY).matches
+}
+
+export function useIsDesktopViewport(): boolean {
+  const [isDesktop, setIsDesktop] = React.useState<boolean>(() => readIsDesktopViewport())
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const media = window.matchMedia(DESKTOP_MEDIA_QUERY)
+    const onChange = (event: MediaQueryListEvent) => setIsDesktop(event.matches)
+    setIsDesktop(media.matches)
+    media.addEventListener('change', onChange)
+    return () => media.removeEventListener('change', onChange)
+  }, [])
+
+  return isDesktop
+}
 
 export interface WorkspaceViewsProps {
   workspace: TripWorkspace
@@ -99,14 +130,16 @@ function buildBookingsAndListsNodes(props: WorkspaceViewsProps) {
 function buildMapAndBudgetNodes(props: WorkspaceViewsProps) {
   const { workspace, state } = props
   const mapNode = (
-    <MapLibrePanel
-      legs={workspace.legs} days={workspace.days} items={workspace.itinerary_items} places={workspace.places}
-      routeEstimates={workspace.route_estimates} scope={props.mapScope} onChangeScope={props.onChangeMapScope}
-      selectedLegId={props.mapLegId} onChangeLegId={props.onChangeMapLegId} selectedDayId={props.mapDayId}
-      onChangeDayId={props.onChangeMapDayId} readOnly={state.isOffline} isOffline={state.isOffline}
-      offlineMapPacks={state.offlineMapPacks} onOpenAddPlace={props.onOpenAddPlace} onEditPlace={props.onEditPlace}
-      onDeletePlace={state.deletePlace} onComputeDayRoutes={state.computeDayRoutes} onUpdateRouteEstimate={state.updateRouteEstimate}
-    />
+    <React.Suspense fallback={MAP_LOADING_FALLBACK}>
+      <MapLibrePanel
+        legs={workspace.legs} days={workspace.days} items={workspace.itinerary_items} places={workspace.places}
+        routeEstimates={workspace.route_estimates} scope={props.mapScope} onChangeScope={props.onChangeMapScope}
+        selectedLegId={props.mapLegId} onChangeLegId={props.onChangeMapLegId} selectedDayId={props.mapDayId}
+        onChangeDayId={props.onChangeMapDayId} readOnly={state.isOffline} isOffline={state.isOffline}
+        offlineMapPacks={state.offlineMapPacks} onOpenAddPlace={props.onOpenAddPlace} onEditPlace={props.onEditPlace}
+        onDeletePlace={state.deletePlace} onComputeDayRoutes={state.computeDayRoutes} onUpdateRouteEstimate={state.updateRouteEstimate}
+      />
+    </React.Suspense>
   )
   const budgetNode = (
     <BudgetSection
@@ -121,6 +154,7 @@ function buildMapAndBudgetNodes(props: WorkspaceViewsProps) {
 
 export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
   const { workspace, mobileTab } = props
+  const isDesktop = useIsDesktopViewport()
   const timelineNode = buildTimelineNode(props)
   const { bookingsNode, listsNode } = buildBookingsAndListsNodes(props)
   const { mapNode, budgetNode } = buildMapAndBudgetNodes(props)
@@ -137,11 +171,11 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
         <div className="space-y-4 min-w-0">
           {timelineNode}{bookingsNode}{listsNode}{budgetNode}
         </div>
-        {mapNode}
+        {isDesktop && mapNode}
       </div>
       <div data-testid="mobile-workspace" className="lg:hidden space-y-4">
         {mobileTab === 'itinerary' && timelineNode}
-        {mobileTab === 'map' && mapNode}
+        {!isDesktop && mobileTab === 'map' && mapNode}
         {mobileTab === 'bookings' && bookingsNode}
         {mobileTab === 'lists' && listsNode}
         {mobileTab === 'budget' && budgetNode}
