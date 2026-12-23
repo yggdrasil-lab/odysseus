@@ -1,4 +1,6 @@
-import { SessionExpiredError } from '../api/client'
+import { requestPersistentStorage } from '@yggdrasil-lab/ui'
+
+import { ApiRoutingError, SessionExpiredError, assertApiResponse } from '../api/client'
 import type {
   OfflineBundle,
   OfflineBundleAttachmentManifest,
@@ -62,28 +64,31 @@ function isDomQuotaError(err: unknown): boolean {
 
 function assertValidSyncResponse(response: Response, url: string, expectedKind: 'json' | 'binary'): void {
   const resUrl = response.url || url
-  const isRedirectOrAuth =
-    response.status === 302 ||
-    response.status === 401 ||
-    response.status === 403 ||
-    response.type === 'opaqueredirect' ||
-    response.redirected ||
-    resUrl.includes('/outpost.goauthentik.io/') ||
-    resUrl.includes('/flows/executor/')
-  if (isRedirectOrAuth) {
+  if (response.type === 'opaqueredirect') {
     throw new SessionExpiredError(`Session expired during offline sync (${response.status}) on ${url}`, {
       status: response.status,
       contentType: response.headers.get('content-type') || '',
       url: resUrl,
     })
   }
-  const contentType = (response.headers.get('content-type') || '').toLowerCase()
-  if (contentType.includes('text/html')) {
-    throw new SessionExpiredError(`Unexpected HTML login gate returned for ${url}`, {
-      status: response.status,
-      contentType,
-      url: resUrl,
-    })
+  try {
+    assertApiResponse(response, { checkSessionExpiry: true, checkSpaFallthrough: true })
+  } catch (err: unknown) {
+    if (err instanceof SessionExpiredError) {
+      throw new SessionExpiredError(`Session expired during offline sync (${response.status}) on ${url}`, {
+        status: response.status,
+        contentType: response.headers.get('content-type') || '',
+        url: resUrl,
+      })
+    }
+    if (err instanceof ApiRoutingError) {
+      throw new ApiRoutingError(`Unexpected HTML login or routing response for ${url}`, {
+        status: response.status,
+        contentType: response.headers.get('content-type') || '',
+        url: resUrl,
+      })
+    }
+    throw err
   }
   if (!response.ok) {
     throw new OfflineSyncError(`Failed to fetch ${expectedKind} asset (${response.status})`, {
@@ -96,7 +101,7 @@ function assertValidSyncResponse(response: Response, url: string, expectedKind: 
 async function runPreflightStorageCheck(): Promise<{ quota?: number; usage?: number }> {
   if (typeof navigator === 'undefined' || !navigator.storage) return {}
   try {
-    if (typeof navigator.storage.persist === 'function') await navigator.storage.persist()
+    await requestPersistentStorage()
     if (typeof navigator.storage.estimate === 'function') {
       const estimate = await navigator.storage.estimate()
       return { quota: estimate.quota, usage: estimate.usage }

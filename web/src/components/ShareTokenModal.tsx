@@ -9,6 +9,7 @@ import {
   Modal,
   StatusBadge,
   TextInput,
+  useCopyFeedback,
   type StatusBadgeVariant,
 } from '@yggdrasil-lab/ui'
 
@@ -172,16 +173,15 @@ const ShareTokenCard: React.FC<{
   onRevoke: (tokenId: string) => Promise<ShareToken>
   onDelete: (tokenId: string) => Promise<void>
 }> = ({ item, isOffline, onUpdate, onRotate, onRevoke, onDelete }) => {
-  const [copied, setCopied] = useState(false)
+  const { copiedKey, copyText } = useCopyFeedback()
   const [busy, setBusy] = useState(false)
   const status = getTokenStatus(item)
   const shareUrl = buildShareUrl(item.token)
+  const copied = copiedKey === item.id
   const mutatingDisabled = isOffline || busy || !item.is_active
 
   const handleCopy = async () => {
-    await navigator.clipboard?.writeText(shareUrl)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+    await copyText(shareUrl, item.id)
   }
 
   const runAction = async (fn: () => Promise<unknown>) => {

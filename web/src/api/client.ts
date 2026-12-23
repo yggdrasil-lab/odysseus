@@ -1,4 +1,11 @@
-import { SessionExpiredError, isSessionExpiredResponse } from '@yggdrasil-lab/ui'
+import {
+  ApiRoutingError,
+  SessionExpiredError,
+  assertApiResponse,
+  extractFastApiErrorDetail,
+  isAuthentikRedirectResponse,
+  isUnexpectedHtmlResponse,
+} from '@yggdrasil-lab/ui'
 
 import type {
   AssignBookingPayload,
@@ -47,23 +54,13 @@ import type {
   UnassignedBooking,
 } from '../types'
 
-export { SessionExpiredError }
-
-export class ApiRoutingError extends Error {
-  readonly status: number
-  readonly contentType: string
-  readonly path: string
-
-  constructor(options: { status: number; contentType: string; path: string }) {
-    super(
-      `Unexpected HTML response from API route ${options.path} (status ${options.status}). Check reverse proxy routing.`,
-    )
-    this.name = 'ApiRoutingError'
-    this.status = options.status
-    this.contentType = options.contentType
-    this.path = options.path
-    Object.setPrototypeOf(this, new.target.prototype)
-  }
+export {
+  ApiRoutingError,
+  SessionExpiredError,
+  assertApiResponse,
+  extractFastApiErrorDetail,
+  isAuthentikRedirectResponse,
+  isUnexpectedHtmlResponse,
 }
 
 export class OdysseusApiError extends Error {
@@ -160,31 +157,15 @@ export interface OdysseusApiAdapter {
   exportTripMarkdown(tripId: string, signal?: AbortSignal): Promise<string>
 }
 
-function isAuthentikGateResponse(response: Response): boolean {
-  const url = response.url || ''
-  if (
-    response.status === 401 ||
-    response.status === 403 ||
-    (response.status >= 300 && response.status < 400) ||
-    response.redirected ||
-    url.includes('/outpost.goauthentik.io/') ||
-    url.includes('/flows/executor/')
-  ) {
-    return true
-  }
-  return false
-}
-
 async function extractErrorDetail(response: Response): Promise<string> {
+  const fallback = response.statusText || 'Unknown error'
   const rawText = await response.text()
-  if (!rawText) return response.statusText || 'Unknown error'
+  if (!rawText) return fallback
   try {
-    const parsed = JSON.parse(rawText) as { detail?: unknown }
-    if (typeof parsed.detail === 'string') return parsed.detail
+    return extractFastApiErrorDetail(JSON.parse(rawText), fallback)
   } catch {
-    // Non-JSON error body; fall through to raw text
+    return extractFastApiErrorDetail(rawText, fallback)
   }
-  return rawText
 }
 
 export class OdysseusHttpAdapter implements OdysseusApiAdapter {
@@ -207,7 +188,7 @@ export class OdysseusHttpAdapter implements OdysseusApiAdapter {
       headers,
     })
 
-    if (isAuthentikGateResponse(response)) {
+    if (isAuthentikRedirectResponse(response)) {
       throw new SessionExpiredError(
         `Session expired or unauthorized (${response.status}) on ${path}`,
         {
@@ -218,13 +199,15 @@ export class OdysseusHttpAdapter implements OdysseusApiAdapter {
       )
     }
 
-    const contentType = (response.headers.get('content-type') || '').toLowerCase()
-    if (contentType.includes('text/html') || isSessionExpiredResponse(response)) {
-      throw new ApiRoutingError({
-        status: response.status,
-        contentType,
-        path,
-      })
+    if (isUnexpectedHtmlResponse(response)) {
+      throw new ApiRoutingError(
+        `Unexpected HTML response from API route ${path} (status ${response.status}). Check reverse proxy routing.`,
+        {
+          status: response.status,
+          contentType: response.headers.get('content-type') || '',
+          url: path,
+        },
+      )
     }
 
     if (!response.ok) {

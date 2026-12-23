@@ -1,3 +1,14 @@
+import { formatCurrency } from '@yggdrasil-lab/ui'
+
+function formatNzdAmount(amount: number, showPlusSign = false): string {
+  return formatCurrency(amount, {
+    currency: 'NZD ',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+    showPlusSign,
+  }).replace(/,/g, '')
+}
+
 export function formatNzd(value: string | null | undefined): string {
   if (value === null || value === undefined || value.trim() === '') {
     return 'Not set'
@@ -6,7 +17,7 @@ export function formatNzd(value: string | null | undefined): string {
   if (!Number.isFinite(parsed)) {
     return `NZD ${value}`
   }
-  return `NZD ${parsed.toFixed(2)}`
+  return formatNzdAmount(parsed)
 }
 
 export function formatSignedNzd(value: string | null | undefined): string {
@@ -18,10 +29,10 @@ export function formatSignedNzd(value: string | null | undefined): string {
     return `NZD ${value}`
   }
   if (parsed > 0) {
-    return `+NZD ${parsed.toFixed(2)} over planned`
+    return `${formatNzdAmount(parsed, true)} over planned`
   }
   if (parsed < 0) {
-    return `-NZD ${Math.abs(parsed).toFixed(2)} under planned`
+    return `${formatNzdAmount(parsed)} under planned`
   }
   return 'NZD 0.00 on target'
 }

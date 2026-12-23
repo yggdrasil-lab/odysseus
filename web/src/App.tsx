@@ -3,11 +3,14 @@ import { CalendarDays, CheckSquare, Compass, DownloadCloud, HardDriveDownload, M
 import {
   AlertBanner,
   AppHeader,
+  AppShell,
   BottomNav,
   Button,
   EmptyState,
   LoadingState,
+  PwaUpdateBanner,
   SessionExpiredBanner,
+  usePwaUpdate,
 } from '@yggdrasil-lab/ui'
 
 import { OdysseusHttpAdapter, type OdysseusApiAdapter } from './api/client'
@@ -220,54 +223,65 @@ const AuthorWorkspaceApp: React.FC<{
 }> = ({ adapter, offlineStorage }) => {
   const state = useOdysseusWorkspace(adapter, offlineStorage)
   const ui = useShellUiState()
+  const pwaUpdate = usePwaUpdate({ clearCachesOnMount: false, clearCachesOnApply: false })
   const workspace = state.workspace
 
   return (
-    <div className="min-h-screen flex flex-col bg-background text-foreground pb-24 lg:pb-8">
-      <AppHeader
-        variant="brand" brandIcon={<Compass className="w-4 h-4" />} title="Odysseus"
-        subtitle={workspace ? workspace.trip.title : 'Aegean Travel Planner'}
-        isRefreshing={state.isRefreshing} onRefresh={() => void state.refresh()}
-        actions={
-          <AuthorHeaderActions
-            hasWorkspace={Boolean(workspace)} isOffline={state.isOffline} isSavedOffline={Boolean(state.offlineSummary)}
-            onOpenShare={() => ui.setShareModalOpen(true)} onOpenOffline={() => ui.setOfflineModalOpen(true)} onOpenNewTrip={() => ui.setTripModalOpen(true)}
-          />
-        }
-      />
-      <main className="flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 pt-4 space-y-4">
-        {state.isOffline && (
-          <AlertBanner variant="warning" title="Offline Read-Only" icon={<WifiOff className="w-4 h-4 text-amber-300" />}>
-            Viewing cached trip data. Editing, uploads, and route calculations are paused until you reconnect.
-          </AlertBanner>
-        )}
-        <IosInstallBanner />
-        <WorkspaceErrorDisplay error={state.loadError ?? state.actionError} onRetry={() => void state.refresh()} />
-        {state.isLoading && <LoadingState label="Loading trip workspace..." variant="brand" />}
-        {!state.isLoading && !workspace && !state.loadError && (
-          <EmptyTripsView state={state} onOpenNewTrip={() => ui.setTripModalOpen(true)} onViewAttachment={(att) => ui.setViewingAttachment(att)} />
-        )}
-        {workspace && (
-          <WorkspaceViews
-            workspace={workspace} state={state} mobileTab={ui.mobileTab}
-            mapScope={ui.mapScope} onChangeMapScope={ui.setMapScope}
-            mapLegId={ui.mapLegId || workspace.legs[0]?.id || ''} onChangeMapLegId={ui.setMapLegId}
-            mapDayId={ui.mapDayId || workspace.days[0]?.id || ''} onChangeMapDayId={ui.setMapDayId}
-            onOpenNewTrip={() => ui.setTripModalOpen(true)} onOpenNewLeg={() => ui.setLegModalOpen(true)}
-            onOpenNewItem={(target) => ui.setItemModalTarget(target)} onOpenChronosSync={() => ui.setChronosModalOpen(true)}
-            onOpenTripSettings={() => ui.setTripSettingsModalOpen(true)}
-            onOpenNewChecklist={() => ui.setChecklistModalOpen(true)} onOpenNewNote={() => ui.setNoteModalOpen(true)}
-            onOpenNewBooking={() => { ui.setEditingBooking(null); ui.setBookingModalOpen(true) }}
-            onEditBooking={(b) => { ui.setEditingBooking(b); ui.setBookingModalOpen(true) }}
-            onViewAttachment={(att) => ui.setViewingAttachment(att)}
-            onOpenAddPlace={(coords) => { ui.setEditingPlace(null); ui.setInitialPlaceCoords(coords ?? null); ui.setPlaceModalOpen(true) }}
-            onEditPlace={(place) => { ui.setEditingPlace(place); ui.setInitialPlaceCoords(null); ui.setPlaceModalOpen(true) }}
-          />
-        )}
-      </main>
-      <BottomNav hideOnDesktop variant="brand" activeTab={ui.mobileTab} onChangeTab={(id) => ui.setMobileTab(id as MobileTab)} tabs={MOBILE_TABS} />
+    <AppShell
+      mainClassName="max-w-[1440px] px-3 sm:px-6 lg:px-8 pt-4 space-y-4"
+      header={
+        <AppHeader
+          variant="brand" brandIcon={<Compass className="w-4 h-4" />} title="Odysseus"
+          subtitle={workspace ? workspace.trip.title : 'Aegean Travel Planner'}
+          isRefreshing={state.isRefreshing} onRefresh={() => void state.refresh()}
+          actions={
+            <AuthorHeaderActions
+              hasWorkspace={Boolean(workspace)} isOffline={state.isOffline} isSavedOffline={Boolean(state.offlineSummary)}
+              onOpenShare={() => ui.setShareModalOpen(true)} onOpenOffline={() => ui.setOfflineModalOpen(true)} onOpenNewTrip={() => ui.setTripModalOpen(true)}
+            />
+          }
+        />
+      }
+      bottomNav={
+        <BottomNav hideOnDesktop variant="brand" activeTab={ui.mobileTab} onChangeTab={(id) => ui.setMobileTab(id as MobileTab)} tabs={MOBILE_TABS} />
+      }
+    >
+      {pwaUpdate.needRefresh && (
+        <PwaUpdateBanner
+          onReload={() => void pwaUpdate.applyUpdate()}
+          onDismiss={pwaUpdate.dismissUpdate}
+        />
+      )}
+      {state.isOffline && (
+        <AlertBanner variant="warning" title="Offline Read-Only" icon={<WifiOff className="w-4 h-4 text-amber-300" />}>
+          Viewing cached trip data. Editing, uploads, and route calculations are paused until you reconnect.
+        </AlertBanner>
+      )}
+      <IosInstallBanner />
+      <WorkspaceErrorDisplay error={state.loadError ?? state.actionError} onRetry={() => void state.refresh()} />
+      {state.isLoading && <LoadingState label="Loading trip workspace..." variant="brand" />}
+      {!state.isLoading && !workspace && !state.loadError && (
+        <EmptyTripsView state={state} onOpenNewTrip={() => ui.setTripModalOpen(true)} onViewAttachment={(att) => ui.setViewingAttachment(att)} />
+      )}
+      {workspace && (
+        <WorkspaceViews
+          workspace={workspace} state={state} mobileTab={ui.mobileTab}
+          mapScope={ui.mapScope} onChangeMapScope={ui.setMapScope}
+          mapLegId={ui.mapLegId || workspace.legs[0]?.id || ''} onChangeMapLegId={ui.setMapLegId}
+          mapDayId={ui.mapDayId || workspace.days[0]?.id || ''} onChangeMapDayId={ui.setMapDayId}
+          onOpenNewTrip={() => ui.setTripModalOpen(true)} onOpenNewLeg={() => ui.setLegModalOpen(true)}
+          onOpenNewItem={(target) => ui.setItemModalTarget(target)} onOpenChronosSync={() => ui.setChronosModalOpen(true)}
+          onOpenTripSettings={() => ui.setTripSettingsModalOpen(true)}
+          onOpenNewChecklist={() => ui.setChecklistModalOpen(true)} onOpenNewNote={() => ui.setNoteModalOpen(true)}
+          onOpenNewBooking={() => { ui.setEditingBooking(null); ui.setBookingModalOpen(true) }}
+          onEditBooking={(b) => { ui.setEditingBooking(b); ui.setBookingModalOpen(true) }}
+          onViewAttachment={(att) => ui.setViewingAttachment(att)}
+          onOpenAddPlace={(coords) => { ui.setEditingPlace(null); ui.setInitialPlaceCoords(coords ?? null); ui.setPlaceModalOpen(true) }}
+          onEditPlace={(place) => { ui.setEditingPlace(place); ui.setInitialPlaceCoords(null); ui.setPlaceModalOpen(true) }}
+        />
+      )}
       <AppModalsHost ui={ui} state={state} />
-    </div>
+    </AppShell>
   )
 }
 

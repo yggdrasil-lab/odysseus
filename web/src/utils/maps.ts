@@ -1,3 +1,5 @@
+import { formatBytes } from '@yggdrasil-lab/ui'
+
 import type { Place, PlaceCategory } from '../types'
 
 export type NavProvider = 'google' | 'apple'
@@ -107,7 +109,5 @@ export function formatDurationMinutes(minutes: number): string {
 }
 
 export function formatBytesCompact(sizeBytes: number): string {
-  if (sizeBytes < 1024) return `${sizeBytes} B`
-  if (sizeBytes < 1024 * 1024) return `${(sizeBytes / 1024).toFixed(1)} KB`
-  return `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`
+  return formatBytes(sizeBytes, { decimals: 1 })
 }
