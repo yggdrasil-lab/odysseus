@@ -36,7 +36,7 @@ import * as pdfjsLib from 'pdfjs-dist'
 import { App } from './App'
 import { ChecklistsAndNotesSection } from './components/ChecklistsAndNotesSection'
 import { PdfViewerModal, resetSharedPdfWorker, withWorkerCacheBuster } from './components/PdfViewerModal'
-import { OdysseusApiError, type OdysseusApiAdapter } from './api/client'
+import { OdysseusApiError, SessionExpiredError, type OdysseusApiAdapter } from './api/client'
 import { InMemoryOfflineStorageAdapter } from './offline/storage'
 import type {
   AssignBookingPayload,
@@ -832,7 +832,7 @@ describe('Odysseus Wave 3 Workspace Shell', () => {
     expect(dayTwoCards[0]).toHaveTextContent('+1')
 
     expect(screen.getAllByText('ODYS99').length).toBeGreaterThan(0)
-    expect(screen.getByTestId('map-preview-panel')).toBeInTheDocument()
+    expect(await screen.findByTestId('map-preview-panel')).toBeInTheDocument()
   })
 
   it('renders lodging Check-in and Check-out labels with nights badges in timeline and Bookings Hub', async () => {
@@ -962,7 +962,7 @@ describe('Odysseus Wave 3 Workspace Shell', () => {
     render(<App adapter={adapter} offlineStorage={new InMemoryOfflineStorageAdapter()} />)
     await screen.findAllByRole('heading', { name: 'Pacific Explorer' })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add Place' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Place' }))
     const searchInput = await screen.findByTestId('place-photon-search')
     fireEvent.change(searchInput, { target: { value: 'Harbour View' } })
 
@@ -990,7 +990,7 @@ describe('Odysseus Wave 3 Workspace Shell', () => {
     render(<App adapter={adapter} offlineStorage={new InMemoryOfflineStorageAdapter()} />)
     await screen.findAllByRole('heading', { name: 'Pacific Explorer' })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Estimate Road Route' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Estimate Road Route' }))
     expect(await screen.findByText('OSRM unreachable; using geodesic fallback.')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Override' }))
@@ -1059,8 +1059,8 @@ describe('Odysseus Wave 3 Workspace Shell', () => {
     expect((await screen.findAllByRole('heading', { name: 'Pacific Explorer' })).length).toBeGreaterThan(0)
     expect(screen.getAllByRole('button', { name: 'Add Activity' })[0]).toBeDisabled()
     expect(screen.getAllByRole('button', { name: 'Add Booking' })[0]).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Add Place' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Estimate Road Route' })).toBeDisabled()
+    expect(await screen.findByRole('button', { name: 'Add Place' })).toBeDisabled()
+    expect(await screen.findByRole('button', { name: 'Estimate Road Route' })).toBeDisabled()
   })
 
   it('renders cached attachment Blob offline via createObjectURL without network fetch', async () => {
@@ -1841,6 +1841,138 @@ describe('Ticket 26 - Desktop Scroll CSS & Jump-Target Offsets', () => {
       const target = desktop.querySelector(selector)
       expect(target, `Expected ${selector} inside desktop workspace`).not.toBeNull()
       expect(target).toHaveClass('scroll-mt-20')
+    }
+  })
+})
+
+async function seedCachedTrip(adapter: OdysseusApiAdapter, storage: InMemoryOfflineStorageAdapter, titleOverride?: string) {
+  const workspace = await adapter.getWorkspace('trip-1')
+  const cachedWorkspace: TripWorkspace = titleOverride
+    ? { ...workspace, trip: { ...workspace.trip, title: titleOverride } }
+    : workspace
+  await storage.putTripRecord({
+    tripId: 'trip-1',
+    syncedAt: '2027-01-10T10:00:00Z',
+    workspaceSha256: 'ws-sha',
+    workspace: cachedWorkspace,
+    attachmentIds: [],
+    mapPackIds: [],
+    totalBytes: 1024,
+    includesMapPacks: false,
+  })
+  return cachedWorkspace
+}
+
+describe('T02 - Gzip, Lazy Map/PDF, and SWR Hydration', () => {
+  it('enables origin gzip in web/nginx.conf while preserving .mjs MIME and Cache-Control rules', () => {
+    const nginxConf = fs.readFileSync(path.resolve(__dirname, '../nginx.conf'), 'utf8')
+    expect(nginxConf).toContain('gzip on;')
+    expect(nginxConf).toContain('gzip_vary on;')
+    expect(nginxConf).toContain('gzip_proxied any;')
+    expect(nginxConf).toContain('gzip_comp_level 6;')
+    expect(nginxConf).toContain('gzip_min_length 256;')
+    expect(nginxConf).toContain('application/manifest+json')
+    expect(nginxConf).toContain('default_type text/javascript;')
+    expect(nginxConf).toContain('Cache-Control "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0"')
+  })
+
+  it('hydrates cached trip immediately while background network fetch swaps in fresh data', async () => {
+    const adapter = createSyntheticAdapter()
+    const storage = new InMemoryOfflineStorageAdapter()
+    await seedCachedTrip(adapter, storage, 'Cached Coastal Draft')
+    const baseGetWorkspace = adapter.getWorkspace.bind(adapter)
+    let resolveTrips!: (trips: Trip[]) => void
+    adapter.listTrips = () => new Promise<Trip[]>((resolve) => { resolveTrips = resolve })
+    adapter.getWorkspace = async (tripId, signal) => {
+      const ws = await baseGetWorkspace(tripId, signal)
+      return { ...ws, trip: { ...ws.trip, title: 'Fresh Coastal Trip' } }
+    }
+
+    render(<App adapter={adapter} offlineStorage={storage} />)
+
+    expect((await screen.findAllByRole('heading', { name: 'Cached Coastal Draft' })).length).toBeGreaterThan(0)
+    expect(screen.queryByText('Loading trip workspace...')).not.toBeInTheDocument()
+
+    const freshTrip = (await baseGetWorkspace('trip-1')).trip
+    await waitFor(() => expect(resolveTrips).toBeDefined())
+    resolveTrips([{ ...freshTrip, title: 'Fresh Coastal Trip' }])
+
+    expect((await screen.findAllByRole('heading', { name: 'Fresh Coastal Trip' })).length).toBeGreaterThan(0)
+  })
+
+  it('keeps stale cached trip visible on transient background refresh error', async () => {
+    const adapter = createSyntheticAdapter()
+    const storage = new InMemoryOfflineStorageAdapter()
+    await seedCachedTrip(adapter, storage, 'Cached Offline Copy')
+    adapter.listTrips = async () => { throw new TypeError('Failed to fetch') }
+
+    render(<App adapter={adapter} offlineStorage={storage} />)
+
+    expect((await screen.findAllByRole('heading', { name: 'Cached Offline Copy' })).length).toBeGreaterThan(0)
+    await waitFor(() => {
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+  })
+
+  it('shows loading state on empty-cache cold start and surfaces error loudly on failure', async () => {
+    const adapter = createSyntheticAdapter()
+    const storage = new InMemoryOfflineStorageAdapter()
+    let rejectTrips!: (err: Error) => void
+    adapter.listTrips = () => new Promise<Trip[]>((_, reject) => { rejectTrips = reject })
+
+    render(<App adapter={adapter} offlineStorage={storage} />)
+
+    expect(screen.getByText('Loading trip workspace...')).toBeInTheDocument()
+    await waitFor(() => expect(rejectTrips).toBeDefined())
+    rejectTrips(new OdysseusApiError({ status: 502, detail: 'Bad gateway', path: '/trips' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Bad gateway')
+  })
+
+  it('surfaces SessionExpiredError loudly during background SWR refresh', async () => {
+    const adapter = createSyntheticAdapter()
+    const storage = new InMemoryOfflineStorageAdapter()
+    await seedCachedTrip(adapter, storage, 'Stale Cached Trip')
+    adapter.listTrips = async () => {
+      throw new SessionExpiredError('Session expired during background refresh.')
+    }
+
+    render(<App adapter={adapter} offlineStorage={storage} />)
+
+    expect((await screen.findAllByRole('heading', { name: 'Stale Cached Trip' })).length).toBeGreaterThan(0)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Session expired during background refresh.')
+  })
+
+  it('defers lazy MapLibrePanel on mobile until map tab is selected and mounts PdfViewerModal only when opened', async () => {
+    const originalMatchMedia = window.matchMedia
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: false,
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    })
+
+    try {
+      const adapter = createSyntheticAdapter()
+      render(<App adapter={adapter} offlineStorage={new InMemoryOfflineStorageAdapter()} />)
+      await screen.findAllByRole('heading', { name: 'Pacific Explorer' })
+
+      expect(screen.queryByRole('button', { name: 'Add Place' })).not.toBeInTheDocument()
+      expect(screen.queryByTestId('pdf-viewer-modal')).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Map' }))
+      expect(await screen.findByRole('button', { name: 'Add Place' })).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Bookings' }))
+      fireEvent.click((await screen.findAllByRole('button', { name: 'View' }))[0])
+      expect(await screen.findByTestId('pdf-viewer-modal')).toBeInTheDocument()
+    } finally {
+      Object.defineProperty(window, 'matchMedia', { configurable: true, value: originalMatchMedia })
     }
   })
 })

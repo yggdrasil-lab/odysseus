@@ -33,7 +33,6 @@ import type {
 import { BookingModal } from './BookingModal'
 import { ChronosSyncModal } from './ChronosSyncModal'
 import { OfflineSyncModal } from './OfflineSyncModal'
-import { PdfViewerModal } from './PdfViewerModal'
 import { PlaceEntryModal } from './PlaceEntryModal'
 import { ShareTokenModal } from './ShareTokenModal'
 import { TripSettingsModal } from './TripSettingsModal'
@@ -44,6 +43,10 @@ import {
   CreateNoteModal,
   CreateTripModal,
 } from './TripModals'
+
+const PdfViewerModal = React.lazy(() =>
+  import('./PdfViewerModal').then((m) => ({ default: m.PdfViewerModal })),
+)
 
 interface WorkspaceModalsProps {
   tripModalOpen: boolean
@@ -143,13 +146,17 @@ export const WorkspaceModals: React.FC<WorkspaceModalsProps> = (props) => (
       onCreate={props.onCreateBooking}
       onUpdate={props.onUpdateBooking}
     />
-    <PdfViewerModal
-      attachment={props.viewingAttachment}
-      contentUrl={props.attachmentContentUrl}
-      isOffline={props.isOffline}
-      offlineBlobLoader={props.offlineBlobLoader}
-      onClose={props.onCloseAttachmentViewer}
-    />
+    {props.viewingAttachment && (
+      <React.Suspense fallback={null}>
+        <PdfViewerModal
+          attachment={props.viewingAttachment}
+          contentUrl={props.attachmentContentUrl}
+          isOffline={props.isOffline}
+          offlineBlobLoader={props.offlineBlobLoader}
+          onClose={props.onCloseAttachmentViewer}
+        />
+      </React.Suspense>
+    )}
     <PlaceEntryModal
       isOpen={props.placeModalOpen}
       editingPlace={props.editingPlace}

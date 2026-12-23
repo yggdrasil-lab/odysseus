@@ -79,6 +79,66 @@ async function fetchInitialWorkspace(adapter: OdysseusApiAdapter, signal?: Abort
   return { trips: tripList, selectedTripId: targetId, workspace: loaded, unassignedBookings }
 }
 
+function isFatalWorkspaceError(err: unknown): boolean {
+  return err instanceof SessionExpiredError || err instanceof ApiRoutingError
+}
+
+interface CachedWorkspaceSnapshot {
+  trips: Trip[]
+  selectedTripId: string
+  workspace: TripWorkspace
+}
+
+async function hydrateCachedWorkspace(
+  storage: OfflineStorageAdapter,
+  onCached: (cached: CachedWorkspaceSnapshot) => void,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const cached = await hydrateFromStorage(storage)
+  if (!cached || signal?.aborted) return false
+  onCached(cached)
+  return true
+}
+
+interface HydrateTripsParams {
+  adapter: OdysseusApiAdapter
+  storage: OfflineStorageAdapter
+  signal?: AbortSignal
+  applyCached: (cached: CachedWorkspaceSnapshot) => void
+  applyOfflineFallback: () => Promise<boolean>
+  applyFresh: (loaded: NonNullable<Awaited<ReturnType<typeof fetchInitialWorkspace>>>) => void
+  setIsLoading: (v: boolean) => void
+  setIsRefreshing: (v: boolean) => void
+  setLoadError: (err: WorkspaceErrorState | null) => void
+}
+
+async function runHydrateTrips(p: HydrateTripsParams): Promise<void> {
+  let hasCache = false
+  p.setIsLoading(true); p.setLoadError(null)
+  try {
+    if (readNavigatorOffline()) {
+      if (!(await p.applyOfflineFallback()) && !p.signal?.aborted) {
+        p.setLoadError({ kind: 'api', message: 'Offline and no cached trip found on this device.' })
+      }
+      return
+    }
+    hasCache = await hydrateCachedWorkspace(p.storage, (cached) => {
+      p.applyCached(cached); p.setIsLoading(false); p.setIsRefreshing(true)
+    }, p.signal)
+    if (p.signal?.aborted) return
+    const loaded = await fetchInitialWorkspace(p.adapter, p.signal)
+    if (loaded) p.applyFresh(loaded)
+  } catch (err: unknown) {
+    if (p.signal?.aborted) return
+    if (isFatalWorkspaceError(err)) { p.setLoadError(classifyError(err)); return }
+    if (hasCache) return
+    if (readNavigatorOffline() && (await p.applyOfflineFallback())) return
+    p.setLoadError(classifyError(err))
+  } finally {
+    if (!p.signal?.aborted) { p.setIsLoading(false); p.setIsRefreshing(false) }
+  }
+}
+
 function useWorkspaceQueries(adapter: OdysseusApiAdapter, storage: OfflineStorageAdapter) {
   const [trips, setTrips] = useState<Trip[]>([])
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null)
@@ -89,42 +149,31 @@ function useWorkspaceQueries(adapter: OdysseusApiAdapter, storage: OfflineStorag
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false)
   const [loadError, setLoadError] = useState<WorkspaceErrorState | null>(null)
 
-  const applyOfflineFallback = useCallback(
-    async (preferredTripId?: string | null): Promise<boolean> => {
-      const cached = await hydrateFromStorage(storage, preferredTripId)
-      if (!cached) return false
-      setTrips(cached.trips); setSelectedTripId(cached.selectedTripId)
-      setWorkspace(cached.workspace); setUnassignedBookings([])
-      setWorkspaceVersion((v) => v + 1); setLoadError(null)
-      return true
-    },
-    [storage],
-  )
+  const applyCached = useCallback((cached: CachedWorkspaceSnapshot) => {
+    setTrips(cached.trips); setSelectedTripId(cached.selectedTripId)
+    setWorkspace(cached.workspace); setUnassignedBookings([])
+    setWorkspaceVersion((v) => v + 1); setLoadError(null)
+  }, [])
+
+  const applyFresh = useCallback((loaded: NonNullable<Awaited<ReturnType<typeof fetchInitialWorkspace>>>) => {
+    setTrips(loaded.trips); setSelectedTripId(loaded.selectedTripId)
+    setWorkspace(loaded.workspace); setUnassignedBookings(loaded.unassignedBookings)
+    setWorkspaceVersion((v) => v + 1); setLoadError(null)
+  }, [])
+
+  const applyOfflineFallback = useCallback(async (preferredTripId?: string | null): Promise<boolean> => {
+    const cached = await hydrateFromStorage(storage, preferredTripId)
+    if (!cached) return false
+    applyCached(cached)
+    return true
+  }, [applyCached, storage])
 
   const hydrateTrips = useCallback(
-    async (signal?: AbortSignal) => {
-      setIsLoading(true); setLoadError(null)
-      try {
-        if (readNavigatorOffline()) {
-          if (!(await applyOfflineFallback()) && !signal?.aborted) {
-            setLoadError({ kind: 'api', message: 'Offline and no cached trip found on this device.' })
-          }
-          return
-        }
-        const loaded = await fetchInitialWorkspace(adapter, signal)
-        if (loaded) {
-          setTrips(loaded.trips); setSelectedTripId(loaded.selectedTripId)
-          setWorkspace(loaded.workspace); setUnassignedBookings(loaded.unassignedBookings)
-          setWorkspaceVersion((v) => v + 1)
-        }
-      } catch (err: unknown) {
-        if (signal?.aborted || (readNavigatorOffline() && (await applyOfflineFallback()))) return
-        setLoadError(classifyError(err))
-      } finally {
-        if (!signal?.aborted) setIsLoading(false)
-      }
-    },
-    [adapter, applyOfflineFallback],
+    (signal?: AbortSignal) => runHydrateTrips({
+      adapter, storage, signal, applyCached, applyOfflineFallback, applyFresh,
+      setIsLoading, setIsRefreshing, setLoadError,
+    }),
+    [adapter, applyCached, applyFresh, applyOfflineFallback, storage],
   )
 
   const reloadWorkspace = useCallback(

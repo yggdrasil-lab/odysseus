@@ -12,12 +12,25 @@ import {
 
 import { OdysseusApiError, type OdysseusApiAdapter } from '../api/client'
 import type { MapScope, SharedAttachment, SharedTab, SharedTripView as SharedTripViewData } from '../types'
+import { useIsDesktopViewport } from '../WorkspaceViews'
 import { BookingsHubSection } from './BookingsHubSection'
 import { ChecklistsAndNotesSection } from './ChecklistsAndNotesSection'
 import { LeftJumpRail } from './LeftJumpRail'
-import { MapLibrePanel } from './MapLibrePanel'
-import { PdfViewerModal } from './PdfViewerModal'
 import { TripDocumentTimeline } from './TripDocumentTimeline'
+
+const MapLibrePanel = React.lazy(() =>
+  import('./MapLibrePanel').then((m) => ({ default: m.MapLibrePanel })),
+)
+
+const PdfViewerModal = React.lazy(() =>
+  import('./PdfViewerModal').then((m) => ({ default: m.PdfViewerModal })),
+)
+
+const MAP_LOADING_FALLBACK = (
+  <div className="flex h-full items-center justify-center text-sm text-zinc-400">
+    Loading map...
+  </div>
+)
 
 export interface SharedTripViewProps {
   token: string
@@ -129,16 +142,18 @@ function buildListsAndMap(options: SharedSectionsOptions) {
     />
   ) : null
   const mapNode = (
-    <MapLibrePanel
-      legs={data.legs} days={data.days} items={data.itinerary_items} places={data.places}
-      routeEstimates={data.route_estimates} scope={options.mapScope} onChangeScope={options.onChangeMapScope}
-      selectedLegId={options.mapLegId} onChangeLegId={options.onChangeMapLegId}
-      selectedDayId={options.mapDayId} onChangeDayId={options.onChangeMapDayId}
-      readOnly companionMode isOffline={false}
-      onOpenAddPlace={() => {}} onEditPlace={() => {}} onDeletePlace={NOOP_ASYNC}
-      onComputeDayRoutes={async () => ({ day_id: '', routes: [], fallback_used: false, warning: null })}
-      onUpdateRouteEstimate={NOOP_ASYNC}
-    />
+    <React.Suspense fallback={MAP_LOADING_FALLBACK}>
+      <MapLibrePanel
+        legs={data.legs} days={data.days} items={data.itinerary_items} places={data.places}
+        routeEstimates={data.route_estimates} scope={options.mapScope} onChangeScope={options.onChangeMapScope}
+        selectedLegId={options.mapLegId} onChangeLegId={options.onChangeMapLegId}
+        selectedDayId={options.mapDayId} onChangeDayId={options.onChangeMapDayId}
+        readOnly companionMode isOffline={false}
+        onOpenAddPlace={() => {}} onEditPlace={() => {}} onDeletePlace={NOOP_ASYNC}
+        onComputeDayRoutes={async () => ({ day_id: '', routes: [], fallback_used: false, warning: null })}
+        onUpdateRouteEstimate={NOOP_ASYNC}
+      />
+    </React.Suspense>
   )
   return { listsNode, mapNode, showChecklists, showNotes }
 }
@@ -148,6 +163,7 @@ const SharedWorkspaceContent: React.FC<SharedSectionsOptions & {
   onJumpToLeg: (legId: string) => void
 }> = (props) => {
   const { data, mobileTab } = props
+  const isDesktop = useIsDesktopViewport()
   const { timelineNode, bookingsNode } = buildTimelineAndBookings(data, props.onViewAttachment)
   const { listsNode, mapNode, showChecklists, showNotes } = buildListsAndMap(props)
   return (
@@ -164,11 +180,11 @@ const SharedWorkspaceContent: React.FC<SharedSectionsOptions & {
           {bookingsNode}
           {listsNode}
         </div>
-        {mapNode}
+        {isDesktop && mapNode}
       </div>
       <div data-testid="mobile-shared-workspace" className="lg:hidden space-y-4">
         {mobileTab === 'itinerary' && timelineNode}
-        {mobileTab === 'map' && mapNode}
+        {!isDesktop && mobileTab === 'map' && mapNode}
         {mobileTab === 'bookings' && bookingsNode}
         {mobileTab === 'lists' && (listsNode ?? (
           <EmptyState title="Checklists & notes hidden" description="The trip owner did not include checklists or travel notes on this share link." />
@@ -211,12 +227,16 @@ export const SharedTripView: React.FC<SharedTripViewProps> = ({ token, adapter }
         )}
       </main>
       {data && <BottomNav hideOnDesktop variant="brand" activeTab={mobileTab} onChangeTab={(id) => setMobileTab(id as SharedTab)} tabs={SHARED_TABS} />}
-      <PdfViewerModal
-        attachment={viewingAttachment}
-        contentUrl={viewingAttachment ? adapter.sharedAttachmentContentUrl(token, viewingAttachment.id) : ''}
-        isOffline={false}
-        onClose={() => setViewingAttachment(null)}
-      />
+      {viewingAttachment && (
+        <React.Suspense fallback={null}>
+          <PdfViewerModal
+            attachment={viewingAttachment}
+            contentUrl={adapter.sharedAttachmentContentUrl(token, viewingAttachment.id)}
+            isOffline={false}
+            onClose={() => setViewingAttachment(null)}
+          />
+        </React.Suspense>
+      )}
     </div>
   )
 }
