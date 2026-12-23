@@ -26,6 +26,7 @@ import {
   SectionHeader,
   SelectInput,
   StatusBadge,
+  useCopyFeedback,
   type StatusBadgeVariant,
 } from '@yggdrasil-lab/ui'
 
@@ -407,8 +408,9 @@ const TripExportAndLinksBar: React.FC<{
   onOpenTripSettings?: () => void
   onExportMarkdown?: () => Promise<string>
 }> = ({ tripSlug, vaultNotePath, readOnly, onOpenTripSettings, onExportMarkdown }) => {
-  const [copied, setCopied] = useState(false)
+  const { copiedKey, copyText } = useCopyFeedback()
   const [busy, setBusy] = useState(false)
+  const copied = copiedKey === 'markdown'
 
   const runExport = async (mode: 'copy' | 'download') => {
     if (!onExportMarkdown || readOnly) return
@@ -416,9 +418,7 @@ const TripExportAndLinksBar: React.FC<{
     try {
       const md = await onExportMarkdown()
       if (mode === 'download') { triggerMarkdownDownload(tripSlug, md); return }
-      if (typeof navigator !== 'undefined' && navigator.clipboard) await navigator.clipboard.writeText(md)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
+      await copyText(md, 'markdown')
     } finally { setBusy(false) }
   }
 

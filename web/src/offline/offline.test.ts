@@ -7,7 +7,7 @@ vi.mock('maplibre-gl', () => ({ default: { addProtocol: vi.fn() } }))
 
 import { PMTiles } from 'pmtiles'
 
-import { SessionExpiredError } from '../api/client'
+import { ApiRoutingError, SessionExpiredError } from '../api/client'
 import { shouldShowIosInstallBanner } from '../components/IosInstallBanner'
 import type { OfflineBundle, TripWorkspace } from '../types'
 import { BlobSource } from './pmtilesProtocol'
@@ -222,9 +222,20 @@ describe('saveTripOffline sync engine and BlobSource', () => {
     expect(await storage.listMapPackIdsForTrip('trip-1')).toEqual([])
   })
 
-  it('rejects 302 or text/html login redirect as SessionExpiredError', async () => {
+  it('rejects 302 redirect as SessionExpiredError and unredirected text/html as ApiRoutingError', async () => {
     const storage = new InMemoryOfflineStorageAdapter()
-    const fetchMock = vi.fn().mockResolvedValue(
+    const redirectFetch = vi.fn().mockResolvedValue(
+      new Response('', {
+        status: 302,
+        headers: { location: '/outpost.goauthentik.io/start' },
+      }),
+    )
+
+    await expect(
+      saveTripOffline({ tripId: 'trip-1', includeMapPacks: false, storage, fetchImpl: redirectFetch }),
+    ).rejects.toBeInstanceOf(SessionExpiredError)
+
+    const htmlFetch = vi.fn().mockResolvedValue(
       new Response('<html><body>Sign in</body></html>', {
         status: 200,
         headers: { 'content-type': 'text/html' },
@@ -232,8 +243,8 @@ describe('saveTripOffline sync engine and BlobSource', () => {
     )
 
     await expect(
-      saveTripOffline({ tripId: 'trip-1', includeMapPacks: false, storage, fetchImpl: fetchMock }),
-    ).rejects.toBeInstanceOf(SessionExpiredError)
+      saveTripOffline({ tripId: 'trip-1', includeMapPacks: false, storage, fetchImpl: htmlFetch }),
+    ).rejects.toBeInstanceOf(ApiRoutingError)
   })
 
   it('surfaces QuotaExceededError as OfflineQuotaError', async () => {

@@ -8,11 +8,11 @@ import {
   EmptyState,
   LoadingState,
   StatusBadge,
+  useIsDesktop,
 } from '@yggdrasil-lab/ui'
 
 import { OdysseusApiError, type OdysseusApiAdapter } from '../api/client'
 import type { MapScope, SharedAttachment, SharedTab, SharedTripView as SharedTripViewData } from '../types'
-import { useIsDesktopViewport } from '../WorkspaceViews'
 import { BookingsHubSection } from './BookingsHubSection'
 import { ChecklistsAndNotesSection } from './ChecklistsAndNotesSection'
 import { LeftJumpRail } from './LeftJumpRail'
@@ -163,7 +163,7 @@ const SharedWorkspaceContent: React.FC<SharedSectionsOptions & {
   onJumpToLeg: (legId: string) => void
 }> = (props) => {
   const { data, mobileTab } = props
-  const isDesktop = useIsDesktopViewport()
+  const isDesktop = useIsDesktop(true)
   const { timelineNode, bookingsNode } = buildTimelineAndBookings(data, props.onViewAttachment)
   const { listsNode, mapNode, showChecklists, showNotes } = buildListsAndMap(props)
   return (

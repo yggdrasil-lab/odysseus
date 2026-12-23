@@ -1,4 +1,5 @@
 import React from 'react'
+import { useIsDesktop } from '@yggdrasil-lab/ui'
 
 import { BookingsHubSection } from './components/BookingsHubSection'
 import { BudgetSection } from './components/BudgetSection'
@@ -18,28 +19,6 @@ const MAP_LOADING_FALLBACK = (
     Loading map...
   </div>
 )
-
-const DESKTOP_MEDIA_QUERY = '(min-width: 1024px)'
-
-function readIsDesktopViewport(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true
-  return window.matchMedia(DESKTOP_MEDIA_QUERY).matches
-}
-
-export function useIsDesktopViewport(): boolean {
-  const [isDesktop, setIsDesktop] = React.useState<boolean>(() => readIsDesktopViewport())
-
-  React.useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
-    const media = window.matchMedia(DESKTOP_MEDIA_QUERY)
-    const onChange = (event: MediaQueryListEvent) => setIsDesktop(event.matches)
-    setIsDesktop(media.matches)
-    media.addEventListener('change', onChange)
-    return () => media.removeEventListener('change', onChange)
-  }, [])
-
-  return isDesktop
-}
 
 export interface WorkspaceViewsProps {
   workspace: TripWorkspace
@@ -154,7 +133,7 @@ function buildMapAndBudgetNodes(props: WorkspaceViewsProps) {
 
 export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
   const { workspace, mobileTab } = props
-  const isDesktop = useIsDesktopViewport()
+  const isDesktop = useIsDesktop(true)
   const timelineNode = buildTimelineNode(props)
   const { bookingsNode, listsNode } = buildBookingsAndListsNodes(props)
   const { mapNode, budgetNode } = buildMapAndBudgetNodes(props)

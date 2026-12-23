@@ -3,6 +3,7 @@ import './index.css'
 
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { registerProductionServiceWorker } from '@yggdrasil-lab/ui'
 
 import { App } from './App'
 
@@ -11,13 +12,12 @@ if (!rootElement) {
   throw new Error('#root element is missing from index.html')
 }
 
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    void navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch((err: unknown) => {
-      console.error('Odysseus Service Worker registration failed:', err)
-    })
-  })
-}
+registerProductionServiceWorker({
+  isProd: import.meta.env.PROD,
+  onError: (err) => {
+    console.error('Odysseus Service Worker registration failed:', err)
+  },
+})
 
 createRoot(rootElement).render(
   <StrictMode>

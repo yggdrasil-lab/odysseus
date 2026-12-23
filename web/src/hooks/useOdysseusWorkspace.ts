@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { readNavigatorOffline, useAppResumeRefresh, useOfflineStatus } from '@yggdrasil-lab/ui'
 
 import { ApiRoutingError, SessionExpiredError, type OdysseusApiAdapter } from '../api/client'
 import { BrowserOfflineStorageAdapter, type OfflineStorageAdapter } from '../offline/storage'
@@ -28,26 +29,6 @@ function classifyError(err: unknown): WorkspaceErrorState {
   if (err instanceof ApiRoutingError) return { kind: 'routing', message: err.message }
   const message = err instanceof Error ? err.message : 'Unexpected Odysseus API failure'
   return { kind: 'api', message }
-}
-
-function readNavigatorOffline(): boolean {
-  return typeof navigator !== 'undefined' ? !navigator.onLine : false
-}
-
-function useOfflineStatus(): boolean {
-  const [isOffline, setIsOffline] = useState<boolean>(() => readNavigatorOffline())
-
-  useEffect(() => {
-    const syncStatus = () => setIsOffline(readNavigatorOffline())
-    window.addEventListener('online', syncStatus)
-    window.addEventListener('offline', syncStatus)
-    return () => {
-      window.removeEventListener('online', syncStatus)
-      window.removeEventListener('offline', syncStatus)
-    }
-  }, [])
-
-  return isOffline
 }
 
 async function hydrateFromStorage(
@@ -94,7 +75,13 @@ async function hydrateCachedWorkspace(
   onCached: (cached: CachedWorkspaceSnapshot) => void,
   signal?: AbortSignal,
 ): Promise<boolean> {
-  const cached = await hydrateFromStorage(storage)
+  let cached: CachedWorkspaceSnapshot | null
+  try {
+    cached = await hydrateFromStorage(storage)
+  } catch (err: unknown) {
+    console.warn('Unable to read cached workspace from offline storage:', err)
+    return false
+  }
   if (!cached || signal?.aborted) return false
   onCached(cached)
   return true
@@ -376,6 +363,19 @@ function useChronosSyncActions(options: {
   return { loadChronosPreview, syncTripToChronos }
 }
 
+function useTripResumeRefresh(
+  selectedTripId: string | null,
+  reloadWorkspace: (tripId: string) => Promise<void>,
+): void {
+  const refreshSelectedTrip = useCallback(() => {
+    if (selectedTripId && !readNavigatorOffline()) {
+      void reloadWorkspace(selectedTripId)
+    }
+  }, [reloadWorkspace, selectedTripId])
+
+  useAppResumeRefresh(refreshSelectedTrip, { enabled: Boolean(selectedTripId) })
+}
+
 export function useOdysseusWorkspace(adapter: OdysseusApiAdapter, storage?: OfflineStorageAdapter) {
   const resolvedStorage = useMemo(() => storage ?? new BrowserOfflineStorageAdapter(), [storage])
   const isOffline = useOfflineStatus()
@@ -387,6 +387,8 @@ export function useOdysseusWorkspace(adapter: OdysseusApiAdapter, storage?: Offl
     void queries.hydrateTrips(controller.signal)
     return () => controller.abort()
   }, [queries.hydrateTrips])
+
+  useTripResumeRefresh(queries.selectedTripId, queries.reloadWorkspace)
 
   const mutations = useGuardedWorkspaceMutations({
     adapter, isOffline, selectedTripId: queries.selectedTripId,

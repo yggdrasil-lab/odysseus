@@ -1975,4 +1975,21 @@ describe('T02 - Gzip, Lazy Map/PDF, and SWR Hydration', () => {
       Object.defineProperty(window, 'matchMedia', { configurable: true, value: originalMatchMedia })
     }
   })
+
+  it('isolates offline cache read failures in private browsing so online cold start still loads', async () => {
+    const adapter = createSyntheticAdapter()
+    const storage = new InMemoryOfflineStorageAdapter()
+    vi.spyOn(storage, 'listTripRecords').mockRejectedValue(
+      new DOMException('IndexedDB disabled in private browsing', 'SecurityError'),
+    )
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    render(<App adapter={adapter} offlineStorage={storage} />)
+
+    expect((await screen.findAllByRole('heading', { name: 'Pacific Explorer' })).length).toBeGreaterThan(0)
+    expect(warnSpy).toHaveBeenCalledWith(
+      'Unable to read cached workspace from offline storage:',
+      expect.any(DOMException),
+    )
+  })
 })
